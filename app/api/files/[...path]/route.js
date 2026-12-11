@@ -12,7 +12,9 @@ export async function GET(request, context) {
   if (!path) return NextResponse.json({ error: 'missing path' }, { status: 400 });
   const file = await getFile(path);
   if (!file) return NextResponse.json({ error: 'not found' }, { status: 404 });
-  const requested = new URL(request.url).searchParams.get('name');
+  const params2 = new URL(request.url).searchParams;
+  const inline = params2.get('inline') === '1';
+  const requested = params2.get('name');
   const name = requested || path.split('/').pop() || 'file';
   // Browsers use the RFC 5987 form for the Arabic name; the plain filename is
   // a fallback for clients that ignore it.
@@ -22,7 +24,7 @@ export async function GET(request, context) {
   return new Response(file.bytes, {
     headers: {
       'Content-Type': file.mime,
-      'Content-Disposition': `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(name)}`,
       'Cache-Control': 'private, max-age=0, no-store',
     },
   });

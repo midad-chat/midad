@@ -133,17 +133,42 @@ function isolateArabic(text) {
   return pieces;
 }
 
-const markdownComponents = {
+function buildMarkdownComponents(openPreview) {
+  return {
   // Every fenced block arrives wrapped in <pre>. The frame is built here so a
   // fence without a language still renders as a block, just with no label.
-  pre: ({ children }) => {
-    const child = Array.isArray(children) ? children[0] : children;
-    const props = (child && child.props) || {};
-    const language = /language-([\w+-]+)/.exec(props.className || '');
-    return <CodeBlock language={language ? language[1] : ''} code={String(props.children ?? '')} />;
-  },
-  code: ({ children }) => <code className="inline-code">{isolateArabic(children)}</code>,
-};
+    pre: ({ children }) => {
+      const child = Array.isArray(children) ? children[0] : children;
+      const props = (child && child.props) || {};
+      const language = /language-([\w+-]+)/.exec(props.className || '');
+      return <CodeBlock language={language ? language[1] : ''} code={String(props.children ?? '')} />;
+    },
+    code: ({ children }) => <code className="inline-code">{isolateArabic(children)}</code>,
+    // A generated PDF opens in the app first, so nothing downloads by accident.
+    a: ({ href, children }) => {
+      const link = String(href || '');
+      if (/^\/api\/files\/.+\.pdf/i.test(link)) {
+        return (
+          <a
+            href={link}
+            className="doclink"
+            onClick={(event) => {
+              event.preventDefault();
+              openPreview({ url: link + (link.includes('?') ? '&' : '?') + 'inline=1', title: String(children) });
+            }}
+          >
+            {children}
+          </a>
+        );
+      }
+      return (
+        <a href={link} target="_blank" rel="noreferrer">
+          {children}
+        </a>
+      );
+    },
+  };
+}
 
 // Long lines wrap by default so nothing is cut off on a phone, with a hanging
 // indent so a continuation reads as part of the same line. Anyone who prefers
@@ -205,6 +230,8 @@ export default function Chat() {
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [drawer, setDrawer] = useState(false);
+  const [preview, setPreview] = useState(null);
+  const markdownComponents = useMemo(() => buildMarkdownComponents(setPreview), []);
   const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
   const endRef = useRef(null);
@@ -665,6 +692,25 @@ export default function Chat() {
           </div>
         </form>
       </div>
+
+      {preview && (
+        <div className="preview-backdrop" onClick={() => setPreview(null)}>
+          <div className="preview-sheet" onClick={(event) => event.stopPropagation()}>
+            <header>
+              <strong>{preview.title}</strong>
+              <span className="preview-actions">
+                <a href={preview.url.replace('inline=1', '')} download>
+                  تحميل
+                </a>
+                <button type="button" onClick={() => setPreview(null)} aria-label="إغلاق">
+                  ✕
+                </button>
+              </span>
+            </header>
+            <iframe src={preview.url} title={preview.title} />
+          </div>
+        </div>
+      )}
 
       {drawer && (
         <>
