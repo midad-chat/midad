@@ -1,0 +1,234 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+export default function Chat() {
+  const [conversations, setConversations] = useState([]);
+  const [activeId, setActiveId] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [input, setInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [drawer, setDrawer] = useState(false);
+  const [error, setError] = useState('');
+  const endRef = useRef(null);
+  const taRef = useRef(null);
+  const abortRef = useRef(null);
+
+  const loadConversations = useCallback(async () => {
+    const res = await fetch('/api/conversations');
+    if (!res.ok) return;
+    const data = await res.json();
+    setConversations(data.conversations || []);
+  }, []);
+
+  useEffect(() => {
+    loadConversations();
+  }, [loadConversations]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: 'end' });
+  }, [messages]);
+
+  async function openConversation(id) {
+    setDrawer(false);
+    setError('');
+    const res = await fetch('/api/conversations/' + id);
+    if (!res.ok) return;
+    const data = await res.json();
+    setActiveId(id);
+    setMessages(data.messages || []);
+  }
+
+  function newChat() {
+    setActiveId(null);
+    setMessages([]);
+    setInput('');
+    setError('');
+    setDrawer(false);
+    taRef.current?.focus();
+  }
+
+  async function deleteConversation(id, event) {
+    event.stopPropagation();
+    await fetch('/api/conversations/' + id, { method: 'DELETE' });
+    if (id === activeId) newChat();
+    loadConversations();
+  }
+
+  async function send(event) {
+    event?.preventDefault();
+    const text = input.trim();
+    if (!text || busy) return;
+
+    setBusy(true);
+    setError('');
+    setInput('');
+    setMessages((prev) => [...prev, { role: 'user', content: text }, { role: 'assistant', content: '' }]);
+
+    try {
+      let conversationId = activeId;
+      if (!conversationId) {
+        const res = await fetch('/api/conversations', { method: 'POST' });
+        const data = await res.json();
+        conversationId = data.conversation?.id;
+        if (!conversationId) throw new Error('تعذر إنشاء محادثة');
+        setActiveId(conversationId);
+      }
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId, message: text }),
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        const detail = await res.text();
+        throw new Error(detail || 'فشل الاتصال بالنموذج');
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let answer = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        answer += decoder.decode(value, { stream: true });
+        setMessages((prev) => {
+          const next = prev.slice();
+          next[next.length - 1] = { role: 'assistant', content: answer };
+          return next;
+        });
+      }
+      loadConversations();
+    } catch (err) {
+      if (err.name !== 'AbortError') {
+        setError('حصل خطأ: ' + err.message);
+        setMessages((prev) => (prev[prev.length - 1]?.content === '' ? prev.slice(0, -1) : prev));
+      }
+      loadConversations();
+    } finally {
+      abortRef.current = null;
+      setBusy(false);
+      taRef.current?.focus();
+    }
+  }
+
+  function onKeyDown(event) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      send();
+    }
+  }
+
+  function autoGrow(event) {
+    const el = event.target;
+    el.style.height = 'auto';
+    el.style.height = Math.min(el.scrollHeight, window.innerHeight * 0.4) + 'px';
+  }
+
+  return (
+    <div className="app">
+      <div className="topbar">
+        <button className="icon-btn" onClick={() => setDrawer(true)} aria-label="المحادثات">
+          ☰
+        </button>
+        <h1>مِداد</h1>
+        <div className="spacer" />
+        <a className="icon-btn" href="/admin" aria-label="الإدارة">
+          ⚙︎
+        </a>
+        <button className="icon-btn" onClick={newChat}>
+          محادثة جديدة
+        </button>
+      </div>
+
+      <div className="messages">
+        <div className="wrap">
+          {messages.length === 0 && (
+            <div className="empty">
+              <strong>مِداد</strong>
+              اكتب رسالتك بالعربية وسأجيب فوراً.
+            </div>
+          )}
+          {messages.map((message, index) => (
+            <div key={index} className={'msg ' + message.role}>
+              <div className="bubble">
+                {message.content || (busy && index === messages.length - 1 ? '…' : '')}
+              </div>
+            </div>
+          ))}
+          <div ref={endRef} />
+        </div>
+      </div>
+
+      {error && <div className="err">{error}</div>}
+
+      <div className="composer">
+        <form onSubmit={send}>
+          <textarea
+            ref={taRef}
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+            onKeyDown={onKeyDown}
+            onInput={autoGrow}
+            placeholder="اكتب هنا…"
+            rows={1}
+          />
+          {busy ? (
+            <button
+              className="send stop"
+              type="button"
+              onClick={() => abortRef.current?.abort()}
+            >
+              إيقاف
+            </button>
+          ) : (
+            <button className="send" type="submit" disabled={!input.trim()}>
+              إرسال
+            </button>
+          )}
+        </form>
+      </div>
+
+      {drawer && (
+        <>
+          <div className="drawer-backdrop" onClick={() => setDrawer(false)} />
+          <aside className="drawer">
+            <header>
+              <strong style={{ flex: 1 }}>المحادثات</strong>
+              <button className="icon-btn" onClick={newChat}>
+                + جديدة
+              </button>
+            </header>
+            <div className="list">
+              {conversations.length === 0 && (
+                <p className="note" style={{ padding: '10px 12px' }}>
+                  لا توجد محادثات بعد.
+                </p>
+              )}
+              {conversations.map((conversation) => (
+                <button
+                  key={conversation.id}
+                  className={'conv' + (conversation.id === activeId ? ' active' : '')}
+                  onClick={() => openConversation(conversation.id)}
+                >
+                  <span>{conversation.title || 'محادثة'}</span>
+                  <small
+                    onClick={(event) => deleteConversation(conversation.id, event)}
+                    className="del"
+                    title="حذف"
+                  >
+                    ✕
+                  </small>
+                </button>
+              ))}
+            </div>
+          </aside>
+        </>
+      )}
+    </div>
+  );
+}
