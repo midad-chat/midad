@@ -120,6 +120,7 @@ export async function POST(request) {
   const toolTrace = [];
   const seen = new Map();
   let lastFailed = null;
+  const failedFetches = [];
   if (body.tools !== false) {
     try {
       for (let round = 0; round < 3; round += 1) {
@@ -170,6 +171,7 @@ export async function POST(request) {
             if (output.startsWith('لم أستطع قراءة نص مفهوم') || output.startsWith('لم أجد نتائج') || output.startsWith('فشلت الأداة')) {
               emptyResult = true;
               lastFailed = toolTrace[toolTrace.length - 1];
+              if (output.startsWith('لم أستطع قراءة نص مفهوم')) failedFetches.push(String(args.url || ''));
             }
           }
           payload.push({ role: 'tool', tool_call_id: call.id, content: output.slice(0, 6000) });
@@ -178,6 +180,15 @@ export async function POST(request) {
       }
     } catch {
       // a failed tool round must never block a plain answer
+    }
+    if (failedFetches.length) {
+      payload.push({
+        role: 'system',
+        content:
+          'الأداة لم تُرجع أي نص مقروء من: ' + failedFetches.join(' , ') + '. ' +
+          'ممنوع وصف محتوى هذه الصفحات أو تخمين ما فيها. قل بصراحة إنها لم تُقرأ ' +
+          '(غالباً تحتاج JavaScript أو تسجيل دخول أو ليست صفحة HTML)، واقترح بديلاً عملياً.',
+      });
     }
   }
 
