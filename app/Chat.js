@@ -139,21 +139,34 @@ const markdownComponents = {
   code: ({ className, children }) => {
     const language = /language-([\w+-]+)/.exec(className || '');
     if (!language) return <code className="inline-code">{isolateArabic(children)}</code>;
-    return (
-      <div className="codeblock">
-        <div className="codehead">
-          <span>{language[1]}</span>
-          <button type="button" onClick={() => navigator.clipboard.writeText(String(children))}>
-            نسخ
-          </button>
-        </div>
-        <pre>
-          <code>{isolateArabic(children)}</code>
-        </pre>
-      </div>
-    );
+    return <CodeBlock language={language[1]} code={String(children)} />;
   },
 };
+
+// Long lines wrap by default so nothing is cut off on a phone, with a hanging
+// indent so a continuation reads as part of the same line. Anyone who prefers
+// the raw layout can switch wrapping off from the header.
+function CodeBlock({ language, code }) {
+  const [wrap, setWrap] = useState(true);
+  return (
+    <div className={'codeblock' + (wrap ? ' wrap' : '')}>
+      <div className="codehead">
+        <span>{language}</span>
+        <span className="code-actions">
+          <button type="button" onClick={() => setWrap((value) => !value)} aria-pressed={wrap}>
+            {wrap ? 'بلا التفاف' : 'التفاف الأسطر'}
+          </button>
+          <button type="button" onClick={() => navigator.clipboard.writeText(code)}>
+            نسخ
+          </button>
+        </span>
+      </div>
+      <pre>
+        <code>{isolateArabic(code)}</code>
+      </pre>
+    </div>
+  );
+}
 
 export default function Chat() {
   const [conversations, setConversations] = useState([]);
@@ -654,6 +667,7 @@ export default function Chat() {
                 </p>
               )}
               {conversations
+                .filter((c) => (c.message_count ?? 0) > 0)
                 .filter((c) => !query.trim() || (c.title || '').includes(query.trim()))
                 .map((conversation) => (
                 <div key={conversation.id} className="row-wrap">

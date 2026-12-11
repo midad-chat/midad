@@ -222,6 +222,9 @@ a { color: var(--accent); }
   padding: 2px 4px;
 }
 .codeblock pre { margin: 0; padding: 12px; overflow-x: auto; direction: ltr; text-align: left; }
+.codeblock.wrap pre { white-space: pre-wrap; overflow-wrap: anywhere; padding-left: 2.6em; text-indent: -2.6em; }
+.codeblock.wrap pre code { display: block; }
+.code-actions { display: inline-flex; gap: 10px; }
 .ar-run { unicode-bidi: isolate; }
 .codeblock code { font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace; font-size: 13px; line-height: 1.6; }
 
