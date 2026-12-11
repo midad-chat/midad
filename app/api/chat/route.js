@@ -98,6 +98,40 @@ function toolNoteFor(toolTrace, lastFailed) {
   );
 }
 
+const TOOL_FAIL_LINE =
+  'معلش، مقدرتش أنفّذ ده دلوقتي: النموذج رجّع طلب أداة غير مفهوم، ومحبتش أعرضه لك كنص. جرّب تبعتها تاني بعد لحظة.';
+
+// Some fallback models answer with the tool call as plain text instead of a
+// real tool_calls block. Executing it is better than printing JSON at the owner.
+function coerceToolCall(text) {
+  const trimmed = String(text || '').trim();
+  if (!trimmed.includes('"arguments"')) return null;
+  const candidates = [];
+  if (trimmed.startsWith('{')) candidates.push(trimmed);
+  const start = trimmed.indexOf('{');
+  const end = trimmed.lastIndexOf('}');
+  if (start >= 0 && end > start) candidates.push(trimmed.slice(start, end + 1));
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (parsed && typeof parsed.name === 'string' && parsed.arguments) {
+        return {
+          id: 'text-' + Date.now(),
+          type: 'function',
+          function: {
+            name: parsed.name,
+            arguments:
+              typeof parsed.arguments === 'string' ? parsed.arguments : JSON.stringify(parsed.arguments),
+          },
+        };
+      }
+    } catch {
+      /* not JSON, keep looking */
+    }
+  }
+  return null;
+}
+
 export async function POST(request) {
   if (!(await hasSession())) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
@@ -264,6 +298,7 @@ export async function POST(request) {
 
         // ---- tool round: one non-streaming turn that may ask for a tool ----
         const toolTrace = [];
+        let retriedPrimary = false;
         const seen = new Map();
         let lastFailed = null;
         const failedFetches = [];
@@ -305,6 +340,36 @@ export async function POST(request) {
                   if (await readInParts()) continue;
                 }
                 throw error;
+              }
+              if (!turn.toolCalls.length) {
+                const coerced = coerceToolCall(turn.content);
+                if (coerced) turn = { content: '', toolCalls: [coerced] };
+              }
+              if (!turn.toolCalls.length && coerceToolCall(turn.content) === null && String(turn.content || '').includes('"arguments"')) {
+                // The answering model asked for a tool but we could not read it.
+                // One more try on the primary model, then an honest failure.
+                if (usedModel !== choice.id && !retriedPrimary) {
+                  retriedPrimary = true;
+                  progress('بجرّب النموذج الأساسي تاني…');
+                  const retry = await completeChat({
+                    provider: choice.provider,
+                    model: choice.id,
+                    temperature: settings.temperature,
+                    messages: payload,
+                    tools: TOOL_DECLARATIONS,
+                  });
+                  usedModel = choice.id;
+                  const parsed = retry.toolCalls.length ? retry : null;
+                  if (parsed) turn = retry;
+                  else {
+                    const again = coerceToolCall(retry.content);
+                    turn = again ? { content: '', toolCalls: [again] } : retry;
+                  }
+                }
+                if (!turn.toolCalls.length) {
+                  push(TOOL_FAIL_LINE);
+                  break;
+                }
               }
               if (!turn.toolCalls.length) {
                 if (round === 0 && turn.content) {
@@ -428,11 +493,76 @@ export async function POST(request) {
           });
           const iterator = started.iterator;
           activeIterator = iterator;
-          if (!started.first.done && started.first.value) push(started.first.value);
+          // Hold the opening of the stream back until we know it is prose and
+          // not a tool-call payload the model wrote as text.
+          let held = '';
+          let releasing = false;
+          const looksLikePayload = (text) => {
+            const head = text.trimStart();
+            if (!head.startsWith('{')) return false;
+            return head.includes('"name"') || head.includes('"arguments"') || head.length < 24;
+          };
+          const release = () => {
+            if (held) {
+              push(held);
+              held = '';
+            }
+            releasing = true;
+          };
+          const feed = (text) => {
+            if (!text) return;
+            if (releasing) {
+              push(text);
+              return;
+            }
+            held += text;
+            if (held.trimStart().length >= 24 || held.length > 400) {
+              if (!looksLikePayload(held)) release();
+              else if (held.length > 20000) release();
+            }
+          };
+          if (!started.first.done && started.first.value) feed(started.first.value);
           while (true) {
             const { value, done } = await iterator.next();
             if (done) break;
-            if (value) push(value);
+            if (value) feed(value);
+          }
+          if (!releasing && held) {
+            const payloadCall = coerceToolCall(held);
+            if (payloadCall) {
+              held = '';
+              let toolOutput = '';
+              try {
+                toolOutput = await runTool(payloadCall.function.name, JSON.parse(payloadCall.function.arguments || '{}'));
+              } catch (error) {
+                toolOutput = 'فشلت الأداة: ' + error.message;
+              }
+              const args = (() => {
+                try {
+                  return JSON.parse(payloadCall.function.arguments || '{}');
+                } catch {
+                  return {};
+                }
+              })();
+              if (payloadCall.function.name === 'create_document' && !toolOutput.startsWith('فشلت')) {
+                const pdf = /PDF:\s*(\S+)/.exec(toolOutput);
+                const docx = /DOCX:\s*(\S+)/.exec(toolOutput);
+                if (pdf || docx) {
+                  push(
+                    '📥 **' + String(args.title || 'مستند') + '**: ' +
+                      [pdf ? '[تحميل PDF](' + pdf[1] + ')' : null, docx ? '[تحميل DOCX](' + docx[1] + ')' : null]
+                        .filter(Boolean)
+                        .join(' · ')
+                  );
+                } else {
+                  push(TOOL_FAIL_LINE);
+                }
+              } else {
+                push(TOOL_FAIL_LINE);
+              }
+            } else {
+              release();
+            }
           }
         }
       } catch (error) {
