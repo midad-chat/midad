@@ -54,6 +54,7 @@ export default function Chat() {
   const abortRef = useRef(null);
   const [copiedIndex, setCopiedIndex] = useState(-1);
   const [model, setModel] = useState('');
+  const [query, setQuery] = useState('');
 
   const loadConversations = useCallback(async () => {
     const res = await fetch('/api/conversations');
@@ -332,13 +333,24 @@ export default function Chat() {
                 + جديدة
               </button>
             </header>
+            <div style={{ padding: '0 8px 8px' }}>
+              <input
+                type="text"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="ابحث في المحادثات"
+                aria-label="ابحث في المحادثات"
+              />
+            </div>
             <div className="list">
               {conversations.length === 0 && (
                 <p className="note" style={{ padding: '10px 12px' }}>
                   لا توجد محادثات بعد.
                 </p>
               )}
-              {conversations.map((conversation) => (
+              {conversations
+                .filter((c) => !query.trim() || (c.title || '').includes(query.trim()))
+                .map((conversation) => (
                 <button
                   key={conversation.id}
                   className={'conv' + (conversation.id === activeId ? ' active' : '')}

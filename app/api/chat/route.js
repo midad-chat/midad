@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import crypto from 'crypto';
 import { hasSession } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { composeSystem, getSettings } from '@/lib/settings';
@@ -16,6 +17,19 @@ export async function POST(request) {
   if (!(await hasSession())) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
+
+  const requestId = crypto.randomUUID().slice(0, 8);
+  const startedAt = Date.now();
+  const log = (extra) =>
+    console.log(
+      JSON.stringify({
+        request_id: requestId,
+        route: '/api/chat',
+        model: extra.model,
+        latency_ms: Date.now() - startedAt,
+        ...extra,
+      })
+    );
 
   const limit = rateLimit(clientKey(request), 30, 60_000);
   if (!limit.ok) {
@@ -91,6 +105,7 @@ export async function POST(request) {
   try {
     first = await iterator.next();
   } catch (error) {
+    log({ status: 'provider_error', detail: String(error.message).slice(0, 120) });
     return NextResponse.json({ error: error.message }, { status: 502 });
   }
 
@@ -116,6 +131,7 @@ export async function POST(request) {
         controller.enqueue(encoder.encode('\n\n[انقطع الاتصال: ' + error.message + ']'));
       } finally {
         controller.close();
+        log({ status: 'completed', chars: answer.length });
         if (settings.history_enabled && answer.trim()) {
           try {
             await supabase.from('messages').insert({
