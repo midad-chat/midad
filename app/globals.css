@@ -425,7 +425,7 @@ a { color: var(--accent); }
   line-height: 1.45;
   text-align: right;
 }
-.drawer .list .item .when { color: var(--muted); font-size: 11.5px; }
+.drawer .list .item .when { color: var(--muted); font-size: 11.5px; flex: 0 0 auto; white-space: nowrap; }
 .drawer .row-wrap { position: relative; }
 .drawer .row-menu {
   display: flex;
