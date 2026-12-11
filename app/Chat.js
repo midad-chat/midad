@@ -158,9 +158,11 @@ function buildMarkdownComponents(openPreview) {
               // renders inside the app instead of leaning on the phone's viewer.
               const [path, search] = link.split('?');
               const htmlPath = path.replace(/\.pdf$/i, '.html');
+              const params = new URLSearchParams(search || '');
+              const fileName = (params.get('name') || '').replace(/\.pdf$/i, '').trim();
               openPreview({
                 url: htmlPath + '?inline=1&' + (search || ''),
-                title: String(children).replace('تحميل', 'معاينة'),
+                title: fileName || String(children).replace('تحميل', 'معاينة'),
               });
             }}
           >
@@ -238,6 +240,7 @@ export default function Chat() {
   const [busy, setBusy] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [preview, setPreview] = useState(null);
+  const [editText, setEditText] = useState('');
   const markdownComponents = useMemo(() => buildMarkdownComponents(setPreview), []);
   const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
@@ -297,14 +300,14 @@ export default function Chat() {
     loadConversations();
   }
 
-  async function send(event) {
+  async function send(event, override) {
     event?.preventDefault();
-    const text = input.trim();
+    const text = (override ?? input).trim();
     if (!text || busy) return;
 
     setBusy(true);
     setError('');
-    setInput('');
+    if (!override) setInput('');
     setMessages((prev) => [...prev, { role: 'user', content: text }, { role: 'assistant', content: '' }]);
 
     try {
@@ -714,6 +717,29 @@ export default function Chat() {
                 </button>
               </span>
             </header>
+            <form
+              className="preview-edit"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const request = editText.trim();
+                if (!request) return;
+                const title = preview.title.replace('معاينة ', '');
+                setEditText('');
+                setPreview(null);
+                send(null, 'عدّل المستند السابق (' + title + '): ' + request + '. أنشئ نسخة جديدة بعد التعديل بنفس النوع.');
+              }}
+            >
+              <input
+                type="text"
+                value={editText}
+                onChange={(event) => setEditText(event.target.value)}
+                placeholder="اطلب تعديلاً: غيّر العميل، أضف بنداً، بدّل التاريخ…"
+                aria-label="تعديل المستند"
+              />
+              <button type="submit" disabled={!editText.trim()}>
+                أعد التوليد
+              </button>
+            </form>
             <div className="preview-body">
               <iframe src={preview.url} title={preview.title} />
             </div>

@@ -534,3 +534,9 @@ a { color: var(--accent); }
 .preview-sheet iframe { flex: 1; width: 200%; height: 200%; border: 0; background: #fff; transform: scale(.5); transform-origin: top right; }
 .preview-body { flex: 1; overflow: hidden; }
 .doclink { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+
+.preview-edit { display: flex; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+.preview-edit input { flex: 1; border: 0; border-bottom: 1px solid var(--line); background: transparent; font-size: 13px; padding: 6px 2px; outline: none; }
+.preview-edit input:focus { border-bottom-color: var(--accent); }
+.preview-edit button { border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 8px; font-size: 12.5px; padding: 6px 12px; }
+.preview-edit button:disabled { background: transparent; color: var(--muted); border-color: var(--line); }
