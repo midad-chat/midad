@@ -7,7 +7,7 @@ import { completeChat, streamChat } from '@/lib/providers';
 import { TOOL_DECLARATIONS, runTool } from '@/lib/tools';
 import { clientKey, rateLimit } from '@/lib/ratelimit';
 import { resolveModel } from '@/lib/models';
-import { buildContext, searchChunks } from '@/lib/retrieval';
+import { buildContext, recentChunks, searchChunks } from '@/lib/retrieval';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -92,7 +92,8 @@ export async function POST(request) {
 
   let systemContent = composeSystem(settings);
   try {
-    const chunks = await searchChunks(message);
+    let chunks = await searchChunks(message);
+    if (!chunks.length) chunks = await recentChunks();
     const context = buildContext(chunks);
     if (context) systemContent += '\n\n' + context;
   } catch {
