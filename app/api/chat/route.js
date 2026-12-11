@@ -141,6 +141,7 @@ export async function POST(request) {
   const seen = new Map();
   let lastFailed = null;
   const failedFetches = [];
+  const documentLinks = [];
   if (body.tools !== false) {
     try {
       for (let round = 0; round < 3; round += 1) {
@@ -188,6 +189,17 @@ export async function POST(request) {
               output = 'فشلت الأداة: ' + error.message;
             }
             seen.set(key, output);
+            if (call.function.name === 'create_document') {
+              const pdf = /PDF:\s*(\S+)/.exec(output);
+              const docx = /DOCX:\s*(\S+)/.exec(output);
+              if (pdf || docx) {
+                documentLinks.push({
+                  title: String(args.title || 'مستند'),
+                  pdf: pdf ? pdf[1] : null,
+                  docx: docx ? docx[1] : null,
+                });
+              }
+            }
             if (output.startsWith('لم أستطع قراءة نص مفهوم') || output.startsWith('لم أجد نتائج') || output.startsWith('فشلت الأداة')) {
               emptyResult = true;
               lastFailed = toolTrace[toolTrace.length - 1];
@@ -228,7 +240,19 @@ export async function POST(request) {
   }
 
   const encoder = new TextEncoder();
-  const toolNote = toolNoteFor(toolTrace, lastFailed);
+  const linkLines = documentLinks
+    .map(
+      (doc) =>
+        '📥 **' + doc.title + '**: ' +
+        [
+          doc.pdf ? '[تحميل PDF](' + doc.pdf + ')' : null,
+          doc.docx ? '[تحميل DOCX](' + doc.docx + ')' : null,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+    )
+    .join('\n');
+  const toolNote = toolNoteFor(toolTrace, lastFailed) + (linkLines ? linkLines + '\n\n' : '');
   let answer = toolNote;
 
   const stream = new ReadableStream({
