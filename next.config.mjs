@@ -7,6 +7,7 @@ const nextConfig = {
   // The OCR stack loads worker scripts, wasm and a native binary at runtime, so
   // they must be traced into the serverless function.
   outputFileTracingIncludes: {
+    '/api/chat': ['./node_modules/unpdf/**'],
     '/api/documents': [
       './node_modules/tesseract.js/**',
       './node_modules/tesseract.js-core/**',
