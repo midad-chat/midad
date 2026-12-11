@@ -21,7 +21,9 @@ function toolNoteFor(toolTrace, lastFailed) {
     toolTrace
       .map((step) =>
         step.name === 'create_document'
-          ? '🗂 أنشأت المستند: ' + (step.args.title || '')
+          ? step.output && step.output.startsWith('فشلت الأداة')
+            ? '⚠️ تعذر إنشاء المستند: ' + step.output.slice(0, 180)
+            : '🗂 أنشأت المستند: ' + (step.args.title || '')
           : step.name === 'web_search'
             ? '🔎 بحثت في الويب عن: ' + (step.args.query || '')
             : step.name === 'web_fetch'
@@ -182,13 +184,15 @@ export async function POST(request) {
             repeated = true;
             output = 'هذه الأداة نُفّذت بنفس المدخلات سابقاً في هذه الرسالة، وناتجها في الأعلى. لا تعدها.';
           } else {
-            toolTrace.push({ name: call.function.name, args });
+            const traceStep = { name: call.function.name, args };
+            toolTrace.push(traceStep);
             try {
               output = await runTool(call.function.name, args);
             } catch (error) {
               output = 'فشلت الأداة: ' + error.message;
             }
             seen.set(key, output);
+            traceStep.output = String(output).slice(0, 300);
             if (call.function.name === 'create_document') {
               const pdf = /PDF:\s*(\S+)/.exec(output);
               const docx = /DOCX:\s*(\S+)/.exec(output);
