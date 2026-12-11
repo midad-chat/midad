@@ -289,7 +289,7 @@ export default function Chat() {
   function autoGrow(event) {
     const el = event.target;
     el.style.height = 'auto';
-    el.style.height = Math.max(48, Math.min(el.scrollHeight, window.innerHeight * 0.25)) + 'px';
+    el.style.height = Math.max(52, Math.min(el.scrollHeight, window.innerHeight * 0.25)) + 'px';
   }
 
   return (

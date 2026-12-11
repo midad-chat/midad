@@ -73,8 +73,8 @@ a { color: var(--accent); }
 .composer form { max-width: 780px; margin: 0 auto; display: flex; gap: 8px; align-items: flex-end; }
 .composer textarea {
   flex: 1; resize: none; background: var(--panel); border: 1px solid var(--line);
-  border-radius: 14px; padding: 11px 14px; max-height: 40vh; height: 48px; min-height: 48px;
-  line-height: 24px; font-size: 16px; font-family: inherit; outline: none; overflow-y: hidden;
+  border-radius: 14px; padding: 12px 14px; max-height: 40vh; height: 52px; min-height: 52px;
+  line-height: 28px; font-size: 16px; font-family: inherit; outline: none; overflow-y: auto;
 }
 .composer textarea:focus { border-color: #2f4d85; }
 .send {
