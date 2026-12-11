@@ -400,7 +400,7 @@ export default function Chat() {
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={onKeyDown}
             onInput={autoGrow}
-            placeholder="اكتب هنا…"
+            placeholder="اكتب…"
             rows={1}
           />
           {busy ? (

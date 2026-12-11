@@ -141,7 +141,8 @@ textarea { min-height: 120px; line-height: 1.7; resize: vertical; }
 
 .model-pick {
   background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
-  padding: 10px 8px; max-width: 34vw; font-size: 13px; color: var(--text);
+  padding: 10px 8px; max-width: 30vw; font-size: 13px; color: var(--text);
+  text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
 }
 
 table.models { width: 100%; border-collapse: collapse; font-size: 14px; }
