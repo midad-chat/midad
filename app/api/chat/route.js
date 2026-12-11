@@ -108,6 +108,8 @@ export async function POST(request) {
   // Tool round: one non-streaming call that may ask for a tool. If it does, run
   // it (at most 3 rounds), append the result, and let the final answer stream.
   const toolTrace = [];
+  const seen = new Map();
+  let lastFailed = null;
   if (body.tools !== false) {
     try {
       for (let round = 0; round < 3; round += 1) {
@@ -137,17 +139,32 @@ export async function POST(request) {
           break;
         }
         payload.push({ role: 'assistant', content: turn.content || '', tool_calls: turn.toolCalls });
+        let repeated = false;
+        let emptyResult = false;
         for (const call of turn.toolCalls) {
           const args = JSON.parse(call.function.arguments || '{}');
-          toolTrace.push({ name: call.function.name, args });
+          const key = call.function.name + ':' + JSON.stringify(args);
           let output;
-          try {
-            output = await runTool(call.function.name, args);
-          } catch (error) {
-            output = 'فشلت الأداة: ' + error.message;
+          if (seen.has(key)) {
+            // Same tool with the same arguments: never run it twice in one message.
+            repeated = true;
+            output = 'هذه الأداة نُفّذت بنفس المدخلات سابقاً في هذه الرسالة، وناتجها في الأعلى. لا تعدها.';
+          } else {
+            toolTrace.push({ name: call.function.name, args });
+            try {
+              output = await runTool(call.function.name, args);
+            } catch (error) {
+              output = 'فشلت الأداة: ' + error.message;
+            }
+            seen.set(key, output);
+            if (output.startsWith('لم أستطع قراءة نص مفهوم') || output.startsWith('لم أجد نتائج') || output.startsWith('فشلت الأداة')) {
+              emptyResult = true;
+              lastFailed = toolTrace[toolTrace.length - 1];
+            }
           }
           payload.push({ role: 'tool', tool_call_id: call.id, content: output.slice(0, 6000) });
         }
+        if (repeated || emptyResult) break;
       }
     } catch {
       // a failed tool round must never block a plain answer
@@ -176,7 +193,9 @@ export async function POST(request) {
           step.name === 'web_search'
             ? '🔎 بحثت في الويب عن: ' + (step.args.query || '')
             : step.name === 'web_fetch'
-              ? '📄 قرأت الرابط: ' + (step.args.url || '')
+              ? (lastFailed && lastFailed.name === 'web_fetch' && step.args.url === lastFailed.args.url
+                  ? '📄 حاولت قراءة الرابط ولم يصل منه نص مقروء: ' + (step.args.url || '')
+                  : '📄 قرأت الرابط: ' + (step.args.url || ''))
               : '🧮 حسبت بالكود'
         )
         .join('\n') + '\n\n'

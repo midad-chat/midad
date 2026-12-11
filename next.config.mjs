@@ -4,5 +4,15 @@ const nextConfig = {
   // Loaded at runtime on the server, not bundled by webpack: the OCR stack ships
   // native binaries and wasm workers that webpack cannot parse.
   serverExternalPackages: ['tesseract.js', 'tesseract.js-core', '@napi-rs/canvas', 'unpdf'],
+  // The OCR stack loads worker scripts, wasm and a native binary at runtime, so
+  // they must be traced into the serverless function.
+  outputFileTracingIncludes: {
+    '/api/documents': [
+      './node_modules/tesseract.js/**',
+      './node_modules/tesseract.js-core/**',
+      './node_modules/@napi-rs/canvas/**',
+      './node_modules/@napi-rs/canvas-linux-x64-gnu/**',
+    ],
+  },
 };
 export default nextConfig;
