@@ -134,13 +134,15 @@ function isolateArabic(text) {
 }
 
 const markdownComponents = {
-  // react-markdown wraps blocks in <pre><code>; we render our own frame.
-  pre: ({ children }) => <>{children}</>,
-  code: ({ className, children }) => {
-    const language = /language-([\w+-]+)/.exec(className || '');
-    if (!language) return <code className="inline-code">{isolateArabic(children)}</code>;
-    return <CodeBlock language={language[1]} code={String(children)} />;
+  // Every fenced block arrives wrapped in <pre>. The frame is built here so a
+  // fence without a language still renders as a block, just with no label.
+  pre: ({ children }) => {
+    const child = Array.isArray(children) ? children[0] : children;
+    const props = (child && child.props) || {};
+    const language = /language-([\w+-]+)/.exec(props.className || '');
+    return <CodeBlock language={language ? language[1] : ''} code={String(props.children ?? '')} />;
   },
+  code: ({ children }) => <code className="inline-code">{isolateArabic(children)}</code>,
 };
 
 // Long lines wrap by default so nothing is cut off on a phone, with a hanging
@@ -156,7 +158,7 @@ function CodeBlock({ language, code }) {
       const res = await fetch('/api/code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ language, code }),
+        body: JSON.stringify({ language: language || 'txt', code }),
       });
       const data = await res.json();
       if (!res.ok || !data.url) throw new Error(data.error || 'تعذر حفظ الملف');
@@ -176,7 +178,7 @@ function CodeBlock({ language, code }) {
   return (
     <div className={'codeblock' + (wrap ? ' wrap' : '')}>
       <div className="codehead">
-        <span>{language}</span>
+        <span>{language || ''}</span>
         <span className="code-actions">
           <button type="button" onClick={() => setWrap((value) => !value)} aria-pressed={wrap}>
             {wrap ? 'بلا التفاف' : 'التفاف الأسطر'}
