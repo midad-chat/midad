@@ -138,3 +138,9 @@ textarea { min-height: 120px; line-height: 1.7; resize: vertical; }
 table.models { width: 100%; border-collapse: collapse; font-size: 14px; }
 table.models th, table.models td { border-bottom: 1px solid var(--line); padding: 8px 6px; text-align: right; vertical-align: top; }
 table.models th { color: var(--muted); font-weight: 500; }
+
+.bubble .codeblock { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin: 8px 0; direction: ltr; text-align: left; }
+.bubble .codehead { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; background: #0a0c11; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.bubble .codehead button { background: transparent; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); padding: 2px 8px; cursor: pointer; font-size: 12px; }
+.bubble .codeblock pre { margin: 0; border: none; border-radius: 0; }
+.bubble .inline-code { background: #0a0c11; border: 1px solid var(--line); border-radius: 6px; padding: 1px 5px; }

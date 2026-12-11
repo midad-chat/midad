@@ -6,6 +6,41 @@ import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import { MODELS } from '@/lib/models';
 
+// Some models send a whole answer with literal \n sequences instead of real
+// newlines. Turn those back into real ones before rendering, otherwise the
+// Markdown arrives as one long line and no table or code block can form.
+function normalizeMarkdown(text) {
+  if (!text) return '';
+  const literal = (text.match(/\\n/g) || []).length;
+  const real = (text.match(/\n/g) || []).length;
+  if (literal > 0 && literal > real) {
+    return text.replace(/\\n/g, '\n').replace(/\\t/g, '\t');
+  }
+  return text;
+}
+
+const markdownComponents = {
+  // react-markdown wraps blocks in <pre><code>; we render our own frame.
+  pre: ({ children }) => <>{children}</>,
+  code: ({ className, children }) => {
+    const language = /language-([\w+-]+)/.exec(className || '');
+    if (!language) return <code className="inline-code">{children}</code>;
+    return (
+      <div className="codeblock">
+        <div className="codehead">
+          <span>{language[1]}</span>
+          <button type="button" onClick={() => navigator.clipboard.writeText(String(children))}>
+            نسخ
+          </button>
+        </div>
+        <pre>
+          <code>{children}</code>
+        </pre>
+      </div>
+    );
+  },
+};
+
 export default function Chat() {
   const [conversations, setConversations] = useState([]);
   const [activeId, setActiveId] = useState(null);
@@ -213,8 +248,12 @@ export default function Chat() {
               <div className="bubble">
                 {message.role === 'assistant' ? (
                   message.content ? (
-                    <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]}>
-                      {message.content}
+                    <Markdown
+                      remarkPlugins={[remarkGfm]}
+                      rehypePlugins={[rehypeSanitize]}
+                      components={markdownComponents}
+                    >
+                      {normalizeMarkdown(message.content)}
                     </Markdown>
                   ) : (
                     busy && index === messages.length - 1 ? '…' : ''
