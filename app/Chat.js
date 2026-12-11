@@ -86,6 +86,12 @@ function dayLabel(value) {
   return date.toLocaleDateString('ar-EG', { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
+function shortDate(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' });
+}
+
 const STARTERS = [
   'لخّص لي ملفاً أرفعه لك',
   'اكتب عقد عمل عربي بسيط',
@@ -133,6 +139,8 @@ export default function Chat() {
   });
   const [query, setQuery] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [rowMenu, setRowMenu] = useState(null);
+  const pressRef = useRef(null);
   const fileRef = useRef(null);
 
   const loadConversations = useCallback(async () => {
@@ -152,6 +160,7 @@ export default function Chat() {
 
   async function openConversation(id) {
     setDrawer(false);
+    setRowMenu(null);
     setError('');
     const res = await fetch('/api/conversations/' + id);
     if (!res.ok) return;
@@ -589,6 +598,11 @@ export default function Chat() {
                 ✕
               </button>
             </header>
+            <div className="drawer-new">
+              <button type="button" onClick={newChat}>
+                محادثة جديدة
+              </button>
+            </div>
             <div className="search">
               <input
                 type="text"
@@ -607,20 +621,38 @@ export default function Chat() {
               {conversations
                 .filter((c) => !query.trim() || (c.title || '').includes(query.trim()))
                 .map((conversation) => (
-                <button
-                  key={conversation.id}
-                  className={'item' + (conversation.id === activeId ? ' active' : '')}
-                  onClick={() => openConversation(conversation.id)}
-                >
-                  <span>{conversation.title || 'محادثة'}</span>
-                  <small
-                    onClick={(event) => deleteConversation(conversation.id, event)}
-                    className="del"
-                    title="حذف"
+                <div key={conversation.id} className="row-wrap">
+                  <button
+                    type="button"
+                    className={'item' + (conversation.id === activeId ? ' active' : '')}
+                    onClick={() => openConversation(conversation.id)}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      setRowMenu(conversation.id);
+                    }}
+                    onPointerDown={() => {
+                      clearTimeout(pressRef.current);
+                      pressRef.current = setTimeout(() => setRowMenu(conversation.id), 550);
+                    }}
+                    onPointerUp={() => clearTimeout(pressRef.current)}
+                    onPointerLeave={() => clearTimeout(pressRef.current)}
                   >
-                    ✕
-                  </small>
-                </button>
+                    <span>{conversation.title || 'محادثة'}</span>
+                    {conversation.updated_at && (
+                      <small className="when">{shortDate(conversation.updated_at)}</small>
+                    )}
+                  </button>
+                  {rowMenu === conversation.id && (
+                    <div className="row-menu">
+                      <button type="button" onClick={(event) => deleteConversation(conversation.id, event)}>
+                        حذف المحادثة
+                      </button>
+                      <button type="button" onClick={() => setRowMenu(null)}>
+                        إلغاء
+                      </button>
+                    </div>
+                  )}
+                </div>
               ))}
             </div>
           </aside>

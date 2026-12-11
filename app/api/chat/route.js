@@ -409,7 +409,6 @@ export async function POST(request) {
         const toolNote = toolNoteFor(toolTrace, lastFailed) + (linkLines ? linkLines + '\n\n' : '');
         if (toolNote) push(toolNote);
 
-        send(MODEL + usedModel + '\n');
         if (!answer) {
           // ---- the answer itself, streamed, with the same retry and fallback ----
           const started = await withFallback({
@@ -445,7 +444,7 @@ export async function POST(request) {
         } catch {
           // already closed
         }
-        log({ status: 'completed', chars: answer.length });
+        log({ status: 'completed', chars: answer.length, model: usedModel });
         if (settings.history_enabled && answer.trim()) {
           try {
             await supabase.from('messages').insert({
