@@ -14,10 +14,15 @@ export async function GET(request, context) {
   if (!file) return NextResponse.json({ error: 'not found' }, { status: 404 });
   const requested = new URL(request.url).searchParams.get('name');
   const name = requested || path.split('/').pop() || 'file';
+  // Browsers use the RFC 5987 form for the Arabic name; the plain filename is
+  // a fallback for clients that ignore it.
+  const ext = /\.([A-Za-z0-9]{1,5})$/.exec(name);
+  const cleaned = name.replace(/[^\x20-\x7E]/g, '').replace(/["\\]/g, '').trim();
+  const asciiName = /[A-Za-z0-9]/.test(cleaned) ? cleaned : 'document' + (ext ? '.' + ext[1] : '');
   return new Response(file.bytes, {
     headers: {
       'Content-Type': file.mime,
-      'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
+      'Content-Disposition': `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(name)}`,
       'Cache-Control': 'private, max-age=0, no-store',
     },
   });

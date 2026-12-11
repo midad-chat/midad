@@ -148,6 +148,31 @@ const markdownComponents = {
 // the raw layout can switch wrapping off from the header.
 function CodeBlock({ language, code }) {
   const [wrap, setWrap] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  async function download() {
+    setSaving(true);
+    try {
+      const res = await fetch('/api/code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ language, code }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.url) throw new Error(data.error || 'تعذر حفظ الملف');
+      const link = document.createElement('a');
+      link.href = data.url;
+      link.download = data.name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch (problem) {
+      window.alert(problem.message || 'تعذر حفظ الملف');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <div className={'codeblock' + (wrap ? ' wrap' : '')}>
       <div className="codehead">
@@ -158,6 +183,9 @@ function CodeBlock({ language, code }) {
           </button>
           <button type="button" onClick={() => navigator.clipboard.writeText(code)}>
             نسخ
+          </button>
+          <button type="button" onClick={download} disabled={saving}>
+            {saving ? '…' : 'تحميل الملف'}
           </button>
         </span>
       </div>
