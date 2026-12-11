@@ -3,7 +3,8 @@ import crypto from 'crypto';
 import { hasSession } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { composeSystem, getSettings } from '@/lib/settings';
-import { streamChat } from '@/lib/providers';
+import { completeChat, streamChat } from '@/lib/providers';
+import { TOOL_DECLARATIONS, runTool } from '@/lib/tools';
 import { clientKey, rateLimit } from '@/lib/ratelimit';
 import { resolveModel } from '@/lib/models';
 import { buildContext, searchChunks } from '@/lib/retrieval';
@@ -104,6 +105,55 @@ export async function POST(request) {
     { role: 'user', content: message },
   ];
 
+  // Tool round: one non-streaming call that may ask for a tool. If it does, run
+  // it (at most 3 rounds), append the result, and let the final answer stream.
+  const toolTrace = [];
+  if (body.tools !== false) {
+    try {
+      for (let round = 0; round < 3; round += 1) {
+        const turn = await completeChat({
+          provider: choice.provider,
+          model,
+          temperature: settings.temperature,
+          messages: payload,
+          tools: TOOL_DECLARATIONS,
+        });
+        if (!turn.toolCalls.length) {
+          if (round === 0 && turn.content) {
+            // No tool needed: answer straight away, no second round trip.
+            const text = turn.content;
+            if (settings.history_enabled) {
+              await supabase.from('messages').insert({
+                conversation_id: conversationId,
+                role: 'assistant',
+                content: text,
+              });
+            }
+            log({ status: 'completed', chars: text.length, tools: 0 });
+            return new Response(text, {
+              headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+            });
+          }
+          break;
+        }
+        payload.push({ role: 'assistant', content: turn.content || '', tool_calls: turn.toolCalls });
+        for (const call of turn.toolCalls) {
+          const args = JSON.parse(call.function.arguments || '{}');
+          toolTrace.push({ name: call.function.name, args });
+          let output;
+          try {
+            output = await runTool(call.function.name, args);
+          } catch (error) {
+            output = 'فشلت الأداة: ' + error.message;
+          }
+          payload.push({ role: 'tool', tool_call_id: call.id, content: output.slice(0, 6000) });
+        }
+      }
+    } catch {
+      // a failed tool round must never block a plain answer
+    }
+  }
+
   const iterator = streamChat({
     model,
     provider: choice.provider,
@@ -120,11 +170,21 @@ export async function POST(request) {
   }
 
   const encoder = new TextEncoder();
-  let answer = '';
+  const toolNote = toolTrace.length
+    ? toolTrace
+        .map((step) =>
+          step.name === 'web_search'
+            ? '🔎 بحثت في الويب عن: ' + (step.args.query || '')
+            : '📄 قرأت الرابط: ' + (step.args.url || '')
+        )
+        .join('\n') + '\n\n'
+    : '';
+  let answer = toolNote;
 
   const stream = new ReadableStream({
     async start(controller) {
       try {
+        if (toolNote) controller.enqueue(encoder.encode(toolNote));
         if (!first.done && first.value) {
           answer += first.value;
           controller.enqueue(encoder.encode(first.value));
