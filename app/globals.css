@@ -144,3 +144,5 @@ table.models th { color: var(--muted); font-weight: 500; }
 .bubble .codehead button { background: transparent; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); padding: 2px 8px; cursor: pointer; font-size: 12px; }
 .bubble .codeblock pre { margin: 0; border: none; border-radius: 0; }
 .bubble .inline-code { background: #0a0c11; border: 1px solid var(--line); border-radius: 6px; padding: 1px 5px; }
+
+.composer .attach { min-height: 46px; min-width: 46px; font-size: 18px; }

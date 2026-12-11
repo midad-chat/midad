@@ -6,6 +6,7 @@ import { composeSystem, getSettings } from '@/lib/settings';
 import { streamChat } from '@/lib/providers';
 import { clientKey, rateLimit } from '@/lib/ratelimit';
 import { resolveModel } from '@/lib/models';
+import { buildContext, searchChunks } from '@/lib/retrieval';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -88,8 +89,17 @@ export async function POST(request) {
       .eq('id', conversationId);
   }
 
+  let systemContent = composeSystem(settings);
+  try {
+    const chunks = await searchChunks(message);
+    const context = buildContext(chunks);
+    if (context) systemContent += '\n\n' + context;
+  } catch {
+    // retrieval is best effort; a miss must never block the answer
+  }
+
   const payload = [
-    { role: 'system', content: composeSystem(settings) },
+    { role: 'system', content: systemContent },
     ...history.map((item) => ({ role: item.role, content: item.content })),
     { role: 'user', content: message },
   ];

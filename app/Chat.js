@@ -55,6 +55,8 @@ export default function Chat() {
   const [copiedIndex, setCopiedIndex] = useState(-1);
   const [model, setModel] = useState('');
   const [query, setQuery] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const fileRef = useRef(null);
 
   const loadConversations = useCallback(async () => {
     const res = await fetch('/api/conversations');
@@ -155,6 +157,32 @@ export default function Chat() {
       abortRef.current = null;
       setBusy(false);
       taRef.current?.focus();
+    }
+  }
+
+  async function uploadFile(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setUploading(true);
+    setError('');
+    const form = new FormData();
+    form.append('file', file);
+    try {
+      const res = await fetch('/api/documents', { method: 'POST', body: form });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'فشل الرفع');
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          content: 'أضفت الملف **' + data.document.filename + '** (' + data.chunks + ' مقطع). اسألني عنه في أي وقت.',
+        },
+      ]);
+    } catch (err) {
+      setError('تعذر رفع الملف: ' + err.message);
+    } finally {
+      setUploading(false);
     }
   }
 
@@ -285,6 +313,23 @@ export default function Chat() {
 
       <div className="composer">
         <form onSubmit={send}>
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".pdf,.txt,.md,.csv,.json"
+            onChange={uploadFile}
+            style={{ display: 'none' }}
+          />
+          <button
+            className="icon-btn attach"
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            disabled={uploading}
+            aria-label="أرفق ملفاً"
+            title="أرفق ملفاً (PDF أو نص)"
+          >
+            {uploading ? '…' : '📎'}
+          </button>
           <select
             className="model-pick"
             value={model}
