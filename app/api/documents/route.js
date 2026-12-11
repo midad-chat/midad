@@ -37,7 +37,17 @@ export async function POST(request) {
   } catch (error) {
     return NextResponse.json({ error: error.message }, { status: 415 });
   }
-  const chunks = chunkText(extracted.text);
+  // Some PDF text layers carry NUL bytes or lone surrogates, which Postgres
+  // refuses to store ("unsupported Unicode escape sequence"). Drop them here so
+  // a readable file never fails on one bad code unit.
+  const clean = String(extracted.text || '')
+    // Chrome and Word write bidi control marks into the PDF text layer; they
+    // are invisible but they scramble the words for the model, so drop them.
+    .replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\u061c]/g, '')
+    .replace(/\u0000/g, '')
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/g, '')
+    .replace(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
+  const chunks = chunkText(clean);
   if (!chunks.length) {
     return NextResponse.json(
       {

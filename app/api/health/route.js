@@ -17,6 +17,7 @@ export async function GET() {
       status: database === 'ok' ? 'ok' : 'degraded',
       database,
       provider: process.env.MODEL_PROVIDER || 'groq',
+      build: 'bidi-ocr-v3',
       uptime_ms: Math.round(process.uptime() * 1000),
       check_ms: Date.now() - started,
     },

@@ -35,6 +35,42 @@ function arabicError(detail, fallback) {
   }
 }
 
+// The route streams status and error markers next to the answer text:
+// [[P]] a quiet progress line, [[E]] {arabic, detail} a mapped provider error.
+function readStream(raw, final = false) {
+  const lines = raw.split('\n');
+  if (!final) lines.pop(); // the last line may still be arriving
+  let answer = '';
+  let progress = '';
+  let error = null;
+  for (const line of lines) {
+    if (line.startsWith('[[P]]')) progress = line.slice(5).trim();
+    else if (line.startsWith('[[E]]')) {
+      try {
+        error = JSON.parse(line.slice(5));
+      } catch {
+        error = { arabic: 'حصلت مشكلة في توليد الرد، جرّب تاني.' };
+      }
+    } else answer += line + '\n';
+  }
+  return { answer: final ? answer.replace(/\n$/, '') : answer, progress, error };
+}
+
+// Both error shapes the API can send: {error:{arabic,detail}} and {error:'code'}.
+function failureFrom(data) {
+  const raw = data && data.error;
+  if (raw && typeof raw === 'object') {
+    return { arabic: raw.arabic || 'تعذر إكمال الطلب، جرّب تاني.', detail: raw.detail || '' };
+  }
+  const known = {
+    'too many requests': 'استنى شوية قبل ما تبعت رسالة تانية.',
+    unauthorized: 'الجلسة انتهت، سجّل الدخول من جديد.',
+    'message and conversationId are required': 'الرسالة فاضية.',
+    'message too long': 'الرسالة طويلة جداً، اختصرها شوية.',
+  };
+  return { arabic: known[raw] || 'تعذر إكمال الطلب، جرّب تاني.', detail: typeof raw === 'string' ? raw : '' };
+}
+
 const markdownComponents = {
   // react-markdown wraps blocks in <pre><code>; we render our own frame.
   pre: ({ children }) => <>{children}</>,
@@ -149,28 +185,49 @@ export default function Chat() {
       });
 
       if (!res.ok) {
-        const detail = await res.text();
-        throw new Error(arabicError(detail, 'فشل الاتصال بالنموذج، جرّب تاني.'));
+        const data = await res.json().catch(() => null);
+        const failure = failureFrom(data);
+        setMessages((prev) => {
+          const next = prev.slice();
+          next[next.length - 1] = { role: 'assistant', content: '', error: failure };
+          return next;
+        });
+        loadConversations();
+        return;
       }
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
-      let answer = '';
+      let raw = '';
+      const apply = (final) => {
+        const parsed = readStream(raw, final);
+        setMessages((prev) => {
+          const next = prev.slice();
+          next[next.length - 1] = {
+            role: 'assistant',
+            content: parsed.answer,
+            progress: parsed.progress,
+            error: parsed.error,
+          };
+          return next;
+        });
+      };
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
-        answer += decoder.decode(value, { stream: true });
-        setMessages((prev) => {
-          const next = prev.slice();
-          next[next.length - 1] = { role: 'assistant', content: answer };
-          return next;
-        });
+        raw += decoder.decode(value, { stream: true });
+        apply(false);
       }
+      apply(true);
       loadConversations();
     } catch (err) {
       if (err.name !== 'AbortError') {
-        setError('حصل خطأ: ' + err.message);
-        setMessages((prev) => (prev[prev.length - 1]?.content === '' ? prev.slice(0, -1) : prev));
+        setError('تعذر إكمال الطلب، جرّب تاني.');
+        setMessages((prev) => {
+          const last = prev[prev.length - 1];
+          if (last?.role === 'assistant' && !last.content && !last.error) return prev.slice(0, -1);
+          return prev;
+        });
       }
       loadConversations();
     } finally {
@@ -238,24 +295,40 @@ export default function Chat() {
         signal: controller.signal,
       });
       if (!res.ok) {
-        const detail = await res.text();
-        throw new Error(arabicError(detail, 'تعذر إعادة التوليد، جرّب تاني.'));
+        const data = await res.json().catch(() => null);
+        const failure = failureFrom(data);
+        setMessages((prev) => {
+          const next = prev.slice();
+          next[next.length - 1] = { role: 'assistant', content: '', error: failure };
+          return next;
+        });
+        return;
       }
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
-      let answer = '';
+      let raw = '';
+      const apply = (final) => {
+        const parsed = readStream(raw, final);
+        setMessages((prev) => {
+          const next = prev.slice();
+          next[next.length - 1] = {
+            role: 'assistant',
+            content: parsed.answer,
+            progress: parsed.progress,
+            error: parsed.error,
+          };
+          return next;
+        });
+      };
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
-        answer += decoder.decode(value, { stream: true });
-        setMessages((prev) => {
-          const next = prev.slice();
-          next[next.length - 1] = { role: 'assistant', content: answer };
-          return next;
-        });
+        raw += decoder.decode(value, { stream: true });
+        apply(false);
       }
+      apply(true);
     } catch (err) {
-      if (err.name !== 'AbortError') setError('حصل خطأ: ' + err.message);
+      if (err.name !== 'AbortError') setError('تعذر إكمال الطلب، جرّب تاني.');
     } finally {
       abortRef.current = null;
       setBusy(false);
@@ -321,21 +394,45 @@ export default function Chat() {
             <div key={index} className={'msg ' + message.role}>
               <div className="bubble">
                 {message.role === 'assistant' ? (
-                  message.content ? (
-                    <Markdown
-                      remarkPlugins={[remarkGfm]}
-                      rehypePlugins={[rehypeSanitize]}
-                      components={markdownComponents}
-                    >
-                      {normalizeMarkdown(message.content)}
-                    </Markdown>
-                  ) : (
-                    busy && index === messages.length - 1 ? '…' : ''
-                  )
+                  <>
+                    {message.progress && !message.error && (
+                      <div className="progress">
+                        <span className="pulse" aria-hidden="true" />
+                        {message.progress}
+                      </div>
+                    )}
+                    {message.error ? (
+                      <div className="failbox">
+                        <p className="failhead">{message.error.arabic}</p>
+                        {message.error.detail ? (
+                          <details className="failmore">
+                            <summary>التفاصيل</summary>
+                            <pre dir="ltr">{message.error.detail}</pre>
+                          </details>
+                        ) : null}
+                      </div>
+                    ) : message.content ? (
+                      <Markdown
+                        remarkPlugins={[remarkGfm]}
+                        rehypePlugins={[rehypeSanitize]}
+                        components={markdownComponents}
+                      >
+                        {normalizeMarkdown(message.content)}
+                      </Markdown>
+                    ) : busy && index === messages.length - 1 ? (
+                      <span className="dots" aria-label="جاري الكتابة">
+                        <i />
+                        <i />
+                        <i />
+                      </span>
+                    ) : (
+                      ''
+                    )}
+                  </>
                 ) : (
                   message.content
                 )}
-                {message.role === 'assistant' && message.content && !busy && (
+                {message.role === 'assistant' && message.content && !busy && !message.error && (
                   <div className="actions">
                     <button type="button" onClick={() => copyText(message.content)}>
                       {copiedIndex === index ? '✓ تم' : 'نسخ'}

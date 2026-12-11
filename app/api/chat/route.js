@@ -6,14 +6,76 @@ import { composeSystem, getSettings } from '@/lib/settings';
 import { completeChat, streamChat } from '@/lib/providers';
 import { TOOL_DECLARATIONS, runTool } from '@/lib/tools';
 import { clientKey, rateLimit } from '@/lib/ratelimit';
-import { resolveModel } from '@/lib/models';
+import { MODELS, resolveModel } from '@/lib/models';
 import { buildContext, recentChunks, searchChunks } from '@/lib/retrieval';
+import { errorPayload } from '@/lib/errors';
+import {
+  estimateMessages,
+  estimateTokens,
+  fitHistory,
+  groupByBudget,
+  usableBudget,
+} from '@/lib/budget';
+import { summariseInParts } from '@/lib/longdoc';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 const HISTORY_LIMIT = 40;
+// Stream markers: the client shows progress lines as a quiet status and turns
+// error markers into the Arabic sentence plus a collapsed "التفاصيل" block.
+const PROGRESS = '[[P]]';
+const ERROR = '[[E]]';
+const MODEL = '[[M]]';
+
+const FALLBACK_ORDER = [
+  'allam-2-7b',
+  'openai/gpt-oss-20b',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+];
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function hasKey(provider) {
+  if (provider === 'openrouter') return Boolean(process.env.OPENROUTER_API_KEY);
+  return Boolean(process.env.GROQ_API_KEY);
+}
+
+function fallbackChoices(primary) {
+  return FALLBACK_ORDER.filter((id) => id !== primary.id)
+    .map((id) => MODELS.find((model) => model.id === id))
+    .filter((model) => model && hasKey(model.provider));
+}
+
+// Try the chosen model, retry it once on a rate limit, then move to the other
+// free models already configured so the owner gets an answer instead of an error.
+async function withFallback({ choice, run, progress }) {
+  const candidates = [choice, ...fallbackChoices(choice)];
+  let lastError = null;
+  for (let index = 0; index < candidates.length; index += 1) {
+    const candidate = candidates[index];
+    const tries = index === 0 ? 2 : 1;
+    for (let attempt = 0; attempt < tries; attempt += 1) {
+      try {
+        return await run(candidate);
+      } catch (error) {
+        lastError = error;
+        const info = errorPayload(error);
+        if (info.code === 'too_large' || info.code === 'auth') throw error;
+        if (attempt + 1 < tries) {
+          progress('النموذج مشغول شوية، بستنى لحظة وبعيد المحاولة…');
+          await sleep(1400);
+          continue;
+        }
+        if (index + 1 < candidates.length) {
+          progress('النموذج الأساسي مش متاح دلوقتي، بجرّب نموذج تاني…');
+        }
+      }
+    }
+  }
+  throw lastError;
+}
 
 function toolNoteFor(toolTrace, lastFailed) {
   if (!toolTrace.length) return '';
@@ -36,7 +98,6 @@ function toolNoteFor(toolTrace, lastFailed) {
   );
 }
 
-
 export async function POST(request) {
   if (!(await hasSession())) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
@@ -49,7 +110,6 @@ export async function POST(request) {
       JSON.stringify({
         request_id: requestId,
         route: '/api/chat',
-        model: extra.model,
         latency_ms: Date.now() - startedAt,
         ...extra,
       })
@@ -77,7 +137,6 @@ export async function POST(request) {
 
   const settings = await getSettings();
   const choice = resolveModel(body.model, settings.model);
-  const model = choice.id;
   const supabase = db();
 
   let history = [];
@@ -121,164 +180,271 @@ export async function POST(request) {
     await supabase.from('conversations').update(patch).eq('id', conversationId);
   }
 
-  let systemContent = composeSystem(settings);
-  try {
-    let chunks = await searchChunks(message);
-    if (!chunks.length) chunks = await recentChunks();
-    const context = buildContext(chunks);
-    if (context) systemContent += '\n\n' + context;
-  } catch {
-    // retrieval is best effort; a miss must never block the answer
-  }
-
-  const payload = [
-    { role: 'system', content: systemContent },
-    ...history.map((item) => ({ role: item.role, content: item.content })),
-    { role: 'user', content: message },
-  ];
-
-  // Tool round: one non-streaming call that may ask for a tool. If it does, run
-  // it (at most 3 rounds), append the result, and let the final answer stream.
-  const toolTrace = [];
-  const seen = new Map();
-  let lastFailed = null;
-  const failedFetches = [];
-  const documentLinks = [];
-  if (body.tools !== false) {
-    try {
-      for (let round = 0; round < 3; round += 1) {
-        const turn = await completeChat({
-          provider: choice.provider,
-          model,
-          temperature: settings.temperature,
-          messages: payload,
-          tools: TOOL_DECLARATIONS,
-        });
-        if (!turn.toolCalls.length) {
-          if (round === 0 && turn.content) {
-            // No tool needed: answer straight away, no second round trip.
-            const text = turn.content;
-            if (settings.history_enabled) {
-              await supabase.from('messages').insert({
-                conversation_id: conversationId,
-                role: 'assistant',
-                content: text,
-              });
-            }
-            log({ status: 'completed', chars: text.length, tools: 0 });
-            return new Response(text, {
-              headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
-            });
-          }
-          break;
-        }
-        payload.push({ role: 'assistant', content: turn.content || '', tool_calls: turn.toolCalls });
-        let repeated = false;
-        let emptyResult = false;
-        for (const call of turn.toolCalls) {
-          const args = JSON.parse(call.function.arguments || '{}');
-          const key = call.function.name + ':' + JSON.stringify(args);
-          let output;
-          if (seen.has(key)) {
-            // Same tool with the same arguments: never run it twice in one message.
-            repeated = true;
-            output = 'هذه الأداة نُفّذت بنفس المدخلات سابقاً في هذه الرسالة، وناتجها في الأعلى. لا تعدها.';
-          } else {
-            const traceStep = { name: call.function.name, args };
-            toolTrace.push(traceStep);
-            try {
-              output = await runTool(call.function.name, args);
-            } catch (error) {
-              output = 'فشلت الأداة: ' + error.message;
-            }
-            seen.set(key, output);
-            traceStep.output = String(output).slice(0, 300);
-            if (call.function.name === 'create_document') {
-              const pdf = /PDF:\s*(\S+)/.exec(output);
-              const docx = /DOCX:\s*(\S+)/.exec(output);
-              if (pdf || docx) {
-                documentLinks.push({
-                  title: String(args.title || 'مستند'),
-                  pdf: pdf ? pdf[1] : null,
-                  docx: docx ? docx[1] : null,
-                });
-              }
-            }
-            if (output.startsWith('لم أستطع قراءة نص مفهوم') || output.startsWith('لم أجد نتائج') || output.startsWith('فشلت الأداة')) {
-              emptyResult = true;
-              lastFailed = toolTrace[toolTrace.length - 1];
-              if (output.startsWith('لم أستطع قراءة نص مفهوم')) failedFetches.push(String(args.url || ''));
-            }
-          }
-          payload.push({ role: 'tool', tool_call_id: call.id, content: output.slice(0, 6000) });
-        }
-        if (repeated || emptyResult) break;
-      }
-    } catch {
-      // a failed tool round must never block a plain answer
-    }
-    if (failedFetches.length) {
-      payload.push({
-        role: 'system',
-        content:
-          'الأداة لم تُرجع أي نص مقروء من: ' + failedFetches.join(' , ') + '. ' +
-          'ممنوع وصف محتوى هذه الصفحات أو تخمين ما فيها. قل بصراحة إنها لم تُقرأ ' +
-          '(غالباً تحتاج JavaScript أو تسجيل دخول أو ليست صفحة HTML)، واقترح بديلاً عملياً.',
-      });
-    }
-  }
-
-  const iterator = streamChat({
-    model,
-    provider: choice.provider,
-    temperature: settings.temperature,
-    messages: payload,
-  })[Symbol.asyncIterator]();
-
-  let first;
-  try {
-    first = await iterator.next();
-  } catch (error) {
-    log({ status: 'provider_error', detail: String(error.message).slice(0, 120) });
-    return NextResponse.json({ error: error.message }, { status: 502 });
-  }
-
   const encoder = new TextEncoder();
-  const linkLines = documentLinks
-    .map(
-      (doc) =>
-        '📥 **' + doc.title + '**: ' +
-        [
-          doc.pdf ? '[تحميل PDF](' + doc.pdf + ')' : null,
-          doc.docx ? '[تحميل DOCX](' + doc.docx + ')' : null,
-        ]
-          .filter(Boolean)
-          .join(' · ')
-    )
-    .join('\n');
-  const toolNote = toolNoteFor(toolTrace, lastFailed) + (linkLines ? linkLines + '\n\n' : '');
-  let answer = toolNote;
-
+  let answer = '';
+  let usedModel = choice.id;
+  let activeIterator = null;
   const stream = new ReadableStream({
     async start(controller) {
-      try {
-        if (toolNote) controller.enqueue(encoder.encode(toolNote));
-        if (!first.done && first.value) {
-          answer += first.value;
-          controller.enqueue(encoder.encode(first.value));
+      let finished = false;
+      const send = (text) => {
+        if (finished) return;
+        try {
+          controller.enqueue(encoder.encode(text));
+        } catch {
+          finished = true;
         }
-        while (true) {
-          const { value, done } = await iterator.next();
-          if (done) break;
-          if (value) {
-            answer += value;
-            controller.enqueue(encoder.encode(value));
+      };
+      const progress = (text) => send(PROGRESS + text + '\n');
+      const push = (text) => {
+        answer += text;
+        send(text);
+      };
+      const fail = (error) => {
+        const info = errorPayload(error);
+        log({ status: 'provider_error', code: info.code, detail: info.detail.slice(0, 160) });
+        send(ERROR + JSON.stringify(info) + '\n');
+      };
+
+      try {
+        // ---- what the model is allowed to see, sized to the free window ----
+        let chunks = [];
+        try {
+          chunks = await searchChunks(message);
+          if (!chunks.length) chunks = await recentChunks();
+        } catch {
+          // retrieval is best effort; a miss must never block the answer
+        }
+
+        const budget = usableBudget(choice.provider);
+        const base = composeSystem(settings);
+        const historyRoom = Math.max(400, budget - estimateTokens(base) - estimateTokens(message) - 700);
+        let keptHistory = fitHistory(history, historyRoom);
+        let contextText = buildContext(chunks);
+
+        const buildPayload = () => [
+          { role: 'system', content: base + (contextText ? '\n\n' + contextText : '') },
+          ...keptHistory,
+          { role: 'user', content: message },
+        ];
+        let payload = buildPayload();
+
+        // The document does not fit the window: read it in parts first, then
+        // answer from the summaries (map then reduce) with visible progress.
+        const readInParts = async () => {
+          if (!chunks.length) return false;
+          const partBudget = Math.floor(budget * 0.55);
+          const parts = groupByBudget(
+            chunks.map((chunk) => chunk.content),
+            partBudget
+          );
+          progress('الملف أطول من سعة النموذج في الطلب الواحد، هقراه على أجزاء…');
+          const summaries = await summariseInParts({
+            parts,
+            provider: choice.provider,
+            model: choice.id,
+            onProgress: (index, total) => progress(`بقرأ الجزء ${index} من ${total}…`),
+          });
+          contextText =
+            'خلاصة مقاطع ملفات صاحب التطبيق، قُرئت على أجزاء وكل خلاصة منقولة من جزءها:\n\n' +
+            summaries.map((summary, index) => `[${index + 1}]\n${summary}`).join('\n\n');
+          keptHistory = fitHistory(history, Math.floor(budget * 0.25));
+          payload = buildPayload();
+          progress('خلّصت قراءة الأجزاء، بكتب الإجابة…');
+          return true;
+        };
+
+        if (estimateMessages(payload) > budget) {
+          const split = await readInParts();
+          if (!split) {
+            keptHistory = fitHistory(history, Math.floor(budget * 0.35));
+            payload = buildPayload();
+          }
+        }
+
+        // ---- tool round: one non-streaming turn that may ask for a tool ----
+        const toolTrace = [];
+        const seen = new Map();
+        let lastFailed = null;
+        const failedFetches = [];
+        const documentLinks = [];
+        const toolChars = Math.max(1500, Math.min(6000, Math.floor(budget * 0.5) * 3));
+        let splitTried = false;
+
+        if (body.tools !== false) {
+          try {
+            for (let round = 0; round < 3; round += 1) {
+              if (estimateMessages(payload) > budget) {
+                if (!splitTried) {
+                  splitTried = true;
+                  if (!(await readInParts())) {
+                    keptHistory = fitHistory(history, Math.floor(budget * 0.2));
+                    payload = buildPayload();
+                  }
+                }
+              }
+              let turn;
+              try {
+                turn = await withFallback({
+                  choice,
+                  progress,
+                  run: (candidate) => {
+                    usedModel = candidate.id;
+                    return completeChat({
+                      provider: candidate.provider,
+                      model: candidate.id,
+                      temperature: settings.temperature,
+                      messages: payload,
+                      tools: TOOL_DECLARATIONS,
+                    });
+                  },
+                });
+              } catch (error) {
+                if (errorPayload(error).code === 'too_large' && !splitTried) {
+                  splitTried = true;
+                  if (await readInParts()) continue;
+                }
+                throw error;
+              }
+              if (!turn.toolCalls.length) {
+                if (round === 0 && turn.content) {
+                  // No tool needed: answer straight away, no second round trip.
+                  push(turn.content);
+                  break;
+                }
+                break;
+              }
+              payload.push({
+                role: 'assistant',
+                content: turn.content || '',
+                tool_calls: turn.toolCalls,
+              });
+              let repeated = false;
+              let emptyResult = false;
+              for (const call of turn.toolCalls) {
+                const args = JSON.parse(call.function.arguments || '{}');
+                const key = call.function.name + ':' + JSON.stringify(args);
+                let output;
+                if (seen.has(key)) {
+                  // Same tool with the same arguments: never run it twice in one message.
+                  repeated = true;
+                  output = 'هذه الأداة نُفّذت بنفس المدخلات سابقاً في هذه الرسالة، وناتجها في الأعلى. لا تعدها.';
+                } else {
+                  const traceStep = { name: call.function.name, args };
+                  toolTrace.push(traceStep);
+                  try {
+                    output = await runTool(call.function.name, args);
+                  } catch (error) {
+                    output = 'فشلت الأداة: ' + error.message;
+                  }
+                  seen.set(key, output);
+                  traceStep.output = String(output).slice(0, 300);
+                  if (call.function.name === 'create_document') {
+                    const pdf = /PDF:\s*(\S+)/.exec(output);
+                    const docx = /DOCX:\s*(\S+)/.exec(output);
+                    if (pdf || docx) {
+                      documentLinks.push({
+                        title: String(args.title || 'مستند'),
+                        pdf: pdf ? pdf[1] : null,
+                        docx: docx ? docx[1] : null,
+                      });
+                    }
+                  }
+                  if (
+                    output.startsWith('لم أستطع قراءة نص مفهوم') ||
+                    output.startsWith('لم أجد نتائج') ||
+                    output.startsWith('فشلت الأداة')
+                  ) {
+                    emptyResult = true;
+                    lastFailed = toolTrace[toolTrace.length - 1];
+                    if (output.startsWith('لم أستطع قراءة نص مفهوم')) {
+                      failedFetches.push(String(args.url || ''));
+                    }
+                  }
+                }
+                payload.push({
+                  role: 'tool',
+                  tool_call_id: call.id,
+                  content: String(output).slice(0, toolChars),
+                });
+              }
+              if (repeated || emptyResult) break;
+            }
+          } catch (error) {
+            // A tool round that hits the window ceiling is worth one split.
+            if (errorPayload(error).code === 'too_large' && !splitTried) {
+              splitTried = true;
+              if (!(await readInParts())) throw error;
+            } else if (!answer) {
+              throw error;
+            }
+          }
+          if (failedFetches.length) {
+            payload.push({
+              role: 'system',
+              content:
+                'الأداة لم تُرجع أي نص مقروء من: ' +
+                failedFetches.join(' , ') +
+                '. ' +
+                'ممنوع وصف محتوى هذه الصفحات أو تخمين ما فيها. قل بصراحة إنها لم تُقرأ ' +
+                '(غالباً تحتاج JavaScript أو تسجيل دخول أو ليست صفحة HTML)، واقترح بديلاً عملياً.',
+            });
+          }
+        }
+
+        const linkLines = documentLinks
+          .map(
+            (doc) =>
+              '📥 **' +
+              doc.title +
+              '**: ' +
+              [
+                doc.pdf ? '[تحميل PDF](' + doc.pdf + ')' : null,
+                doc.docx ? '[تحميل DOCX](' + doc.docx + ')' : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')
+          )
+          .join('\n');
+        const toolNote = toolNoteFor(toolTrace, lastFailed) + (linkLines ? linkLines + '\n\n' : '');
+        if (toolNote) push(toolNote);
+
+        send(MODEL + usedModel + '\n');
+        if (!answer) {
+          // ---- the answer itself, streamed, with the same retry and fallback ----
+          const started = await withFallback({
+            choice,
+            progress,
+            run: async (candidate) => {
+              usedModel = candidate.id;
+              const iterator = streamChat({
+                model: candidate.id,
+                provider: candidate.provider,
+                temperature: settings.temperature,
+                messages: payload,
+              })[Symbol.asyncIterator]();
+              const first = await iterator.next();
+              return { iterator, first };
+            },
+          });
+          const iterator = started.iterator;
+          activeIterator = iterator;
+          if (!started.first.done && started.first.value) push(started.first.value);
+          while (true) {
+            const { value, done } = await iterator.next();
+            if (done) break;
+            if (value) push(value);
           }
         }
       } catch (error) {
-        controller.enqueue(encoder.encode('\n\n[انقطع الاتصال: ' + error.message + ']'));
+        fail(error);
       } finally {
-        controller.close();
+        finished = true;
+        try {
+          controller.close();
+        } catch {
+          // already closed
+        }
         log({ status: 'completed', chars: answer.length });
         if (settings.history_enabled && answer.trim()) {
           try {
@@ -303,17 +469,19 @@ export async function POST(request) {
       // The browser stopped the answer (or navigated away): keep what arrived
       // and mark it as stopped, so the conversation shows the partial reply.
       try {
-        iterator.return?.();
+        activeIterator?.return?.();
       } catch {
         // nothing to clean up
       }
-      if (settings.history_enabled && answer.trim()) {
+      const partial = answer;
+      answer = '';
+      if (settings.history_enabled && partial.trim()) {
         supabase
           .from('messages')
           .insert({
             conversation_id: conversationId,
             role: 'assistant',
-            content: answer + '\n\n[تم إيقاف الرد]',
+            content: partial + '\n\n[تم إيقاف الرد]',
           })
           .then(() => {});
       }
