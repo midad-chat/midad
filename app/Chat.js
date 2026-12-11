@@ -443,6 +443,26 @@ export default function Chat() {
     }
   }
 
+  async function exportConversation() {
+    if (!activeId) {
+      setError('افتح محادثة أولاً لتصديرها.');
+      return;
+    }
+    try {
+      setError('');
+      const res = await fetch('/api/export/conversation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId: activeId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.url) throw new Error(data.error || 'فشل التصدير');
+      window.location.href = data.url;
+    } catch (err) {
+      setError('تعذر تصدير المحادثة: ' + err.message);
+    }
+  }
+
   async function copyText(text) {
     try {
       await navigator.clipboard.writeText(text);
@@ -549,6 +569,15 @@ export default function Chat() {
         </button>
         <h1>مِداد</h1>
         <div className="spacer" />
+        <button
+          className="icon-btn"
+          onClick={exportConversation}
+          disabled={!activeId || busy}
+          aria-label="تصدير المحادثة PDF"
+          title="تصدير المحادثة PDF"
+        >
+          ⤓
+        </button>
         <a className="icon-btn" href="/admin" aria-label="الإدارة">
           ⚙︎
         </a>
