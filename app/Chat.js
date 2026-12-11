@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
@@ -71,6 +71,26 @@ function failureFrom(data) {
   };
   return { arabic: known[raw] || 'تعذر إكمال الطلب، جرّب تاني.', detail: typeof raw === 'string' ? raw : '' };
 }
+
+// Day dividers between message groups, in Arabic, from the stored timestamps.
+function dayOf(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toISOString().slice(0, 10);
+}
+
+function dayLabel(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleDateString('ar-EG', { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+const STARTERS = [
+  'لخّص لي ملفاً أرفعه لك',
+  'اكتب عقد عمل عربي بسيط',
+  'اشرح فكرة صعبة بمثال',
+];
 
 const markdownComponents = {
   // react-markdown wraps blocks in <pre><code>; we render our own frame.
@@ -399,11 +419,37 @@ export default function Chat() {
           {messages.length === 0 && (
             <div className="empty">
               <strong>مِداد</strong>
-              اكتب رسالتك بالعربية وسأجيب فوراً.
+              <p>مساحة هادئة للسؤال والكتابة.</p>
+              <div className="starters">
+                {STARTERS.map((starter) => (
+                  <button
+                    key={starter}
+                    type="button"
+                    onClick={() => {
+                      setInput(starter);
+                      taRef.current?.focus();
+                    }}
+                  >
+                    {starter}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
-          {messages.map((message, index) => (
-            <div key={index} className={'msg ' + message.role}>
+          {messages.map((message, index) => {
+            const day = dayOf(message.created_at);
+            const showDay = day && day !== dayOf(messages[index - 1]?.created_at);
+            return (
+            <Fragment key={index}>
+              {showDay && (
+                <div className="daybreak">
+                  <span>{dayLabel(message.created_at)}</span>
+                </div>
+              )}
+            <div className={'msg ' + message.role}>
+              <div className="avatar" aria-hidden="true">
+                {message.role === 'user' ? 'أ' : 'م'}
+              </div>
               <div className="bubble">
                 {message.role === 'assistant' ? (
                   <>
@@ -458,7 +504,9 @@ export default function Chat() {
                 )}
               </div>
             </div>
-          ))}
+            </Fragment>
+            );
+          })}
           <div ref={endRef} />
         </div>
       </div>
@@ -472,6 +520,7 @@ export default function Chat() {
 
       <div className="composer">
         <form onSubmit={send}>
+          <div className="disclaimer">ردود تجريبية • قد يخطئ مِداد</div>
           <input
             ref={fileRef}
             type="file"
@@ -536,11 +585,11 @@ export default function Chat() {
           <aside className="drawer">
             <header>
               <strong style={{ flex: 1 }}>المحادثات</strong>
-              <button className="icon-btn" onClick={newChat}>
-                + جديدة
+              <button className="icon-btn" onClick={() => setDrawer(false)} aria-label="إغلاق">
+                ✕
               </button>
             </header>
-            <div style={{ padding: '0 8px 8px' }}>
+            <div className="search">
               <input
                 type="text"
                 value={query}
@@ -560,7 +609,7 @@ export default function Chat() {
                 .map((conversation) => (
                 <button
                   key={conversation.id}
-                  className={'conv' + (conversation.id === activeId ? ' active' : '')}
+                  className={'item' + (conversation.id === activeId ? ' active' : '')}
                   onClick={() => openConversation(conversation.id)}
                 >
                   <span>{conversation.title || 'محادثة'}</span>
