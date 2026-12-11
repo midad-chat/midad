@@ -3,6 +3,8 @@ import { hasSession } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { composeSystem, getSettings } from '@/lib/settings';
 import { streamChat } from '@/lib/providers';
+import { clientKey, rateLimit } from '@/lib/ratelimit';
+import { resolveModel } from '@/lib/models';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,19 +17,42 @@ export async function POST(request) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
 
+  const limit = rateLimit(clientKey(request), 30, 60_000);
+  if (!limit.ok) {
+    return NextResponse.json(
+      { error: 'too many requests' },
+      { status: 429, headers: { 'Retry-After': String(limit.retryAfter || 60) } }
+    );
+  }
+
   const body = await request.json().catch(() => ({}));
   const message = String(body.message || '').trim();
   const conversationId = body.conversationId;
+  const regenerate = Boolean(body.regenerate);
 
   if (!message || !conversationId) {
     return NextResponse.json({ error: 'message and conversationId are required' }, { status: 400 });
   }
 
   const settings = await getSettings();
+  const choice = resolveModel(body.model, settings.model);
+  const model = choice.id;
   const supabase = db();
 
   let history = [];
   if (settings.history_enabled) {
+    if (regenerate) {
+      // Drop the previous answer so the new one replaces it instead of stacking.
+      const { data: last } = await supabase
+        .from('messages')
+        .select('id,role')
+        .eq('conversation_id', conversationId)
+        .order('created_at', { ascending: false })
+        .limit(1);
+      if (last && last[0] && last[0].role === 'assistant') {
+        await supabase.from('messages').delete().eq('id', last[0].id);
+      }
+    }
     const { data } = await supabase
       .from('messages')
       .select('role,content')
@@ -36,11 +61,13 @@ export async function POST(request) {
       .limit(HISTORY_LIMIT);
     history = data || [];
 
-    await supabase.from('messages').insert({
-      conversation_id: conversationId,
-      role: 'user',
-      content: message,
-    });
+    if (!regenerate) {
+      await supabase.from('messages').insert({
+        conversation_id: conversationId,
+        role: 'user',
+        content: message,
+      });
+    }
     await supabase
       .from('conversations')
       .update({ updated_at: new Date().toISOString() })
@@ -54,7 +81,8 @@ export async function POST(request) {
   ];
 
   const iterator = streamChat({
-    model: settings.model,
+    model,
+    provider: choice.provider,
     temperature: settings.temperature,
     messages: payload,
   })[Symbol.asyncIterator]();

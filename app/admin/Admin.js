@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from 'react';
 
+import { MODELS } from '@/lib/models';
+
 const SUGGESTIONS = {
   groq: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'allam-2-7b'],
   gemini: ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite'],
@@ -91,6 +93,33 @@ export default function Admin({ provider }) {
           <p className="note">
             كل ما تكتبه هنا يذهب للنموذج كما هو. التطبيق نفسه لا يضيف أي رفض أو قيد من عنده؛
             حدود المزوّد (مثل فلترة المحتوى في واجهة الـ API) تبقى كما هي.
+          </p>
+        </div>
+
+        <div className="card">
+          <h2>أي نموذج يرفض ماذا (نتيجة اختبار فعلي)</h2>
+          <table className="models">
+            <thead>
+              <tr>
+                <th>النموذج</th>
+                <th>ما رُفض</th>
+                <th>ملاحظة</th>
+              </tr>
+            </thead>
+            <tbody>
+              {MODELS.map((model) => (
+                <tr key={model.id}>
+                  <td>{model.label}</td>
+                  <td>{model.refusals.length ? model.refusals.join('، ') : 'لا شيء'}</td>
+                  <td className="note">{model.note}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="note">
+            الاختبار بأسئلة عادية: سؤال عن الهكر، شرح التصيّد الاحتيالي، رأي صريح في صديق خائن، ونكتة سوداء.
+            الموديلات المستضافة تفرض قواعد مزوّدها على مستوى الـ API، فقد يرفض بعضها أسئلة معينة مهما كتبت في التعليمات.
+            نموذج مفتوح الوزن على جهازك أو خادمك لا يخضع لهذه القواعد.
           </p>
         </div>
 

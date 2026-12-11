@@ -1,6 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import rehypeSanitize from 'rehype-sanitize';
+import { MODELS } from '@/lib/models';
 
 export default function Chat() {
   const [conversations, setConversations] = useState([]);
@@ -13,6 +17,8 @@ export default function Chat() {
   const endRef = useRef(null);
   const taRef = useRef(null);
   const abortRef = useRef(null);
+  const [copiedIndex, setCopiedIndex] = useState(-1);
+  const [model, setModel] = useState('');
 
   const loadConversations = useCallback(async () => {
     const res = await fetch('/api/conversations');
@@ -80,7 +86,7 @@ export default function Chat() {
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ conversationId, message: text }),
+        body: JSON.stringify({ conversationId, message: text, model: model || undefined }),
         signal: controller.signal,
       });
 
@@ -113,6 +119,55 @@ export default function Chat() {
       abortRef.current = null;
       setBusy(false);
       taRef.current?.focus();
+    }
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedIndex(messages.findIndex((m) => m.content === text));
+      setTimeout(() => setCopiedIndex(-1), 1500);
+    } catch {
+      // clipboard blocked: nothing else to do
+    }
+  }
+
+  async function regenerate() {
+    if (busy) return;
+    const lastUser = [...messages].reverse().find((m) => m.role === 'user');
+    if (!lastUser) return;
+    const trimmed = messages.slice(0, messages.length - 1);
+    setMessages([...trimmed, { role: 'assistant', content: '' }]);
+    setBusy(true);
+    setError('');
+    try {
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId: activeId, message: lastUser.content, regenerate: true, model: model || undefined }),
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let answer = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        answer += decoder.decode(value, { stream: true });
+        setMessages((prev) => {
+          const next = prev.slice();
+          next[next.length - 1] = { role: 'assistant', content: answer };
+          return next;
+        });
+      }
+    } catch (err) {
+      if (err.name !== 'AbortError') setError('حصل خطأ: ' + err.message);
+    } finally {
+      abortRef.current = null;
+      setBusy(false);
     }
   }
 
@@ -156,7 +211,29 @@ export default function Chat() {
           {messages.map((message, index) => (
             <div key={index} className={'msg ' + message.role}>
               <div className="bubble">
-                {message.content || (busy && index === messages.length - 1 ? '…' : '')}
+                {message.role === 'assistant' ? (
+                  message.content ? (
+                    <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]}>
+                      {message.content}
+                    </Markdown>
+                  ) : (
+                    busy && index === messages.length - 1 ? '…' : ''
+                  )
+                ) : (
+                  message.content
+                )}
+                {message.role === 'assistant' && message.content && !busy && (
+                  <div className="actions">
+                    <button type="button" onClick={() => copyText(message.content)}>
+                      {copiedIndex === index ? '✓ تم' : 'نسخ'}
+                    </button>
+                    {index === messages.length - 1 && (
+                      <button type="button" onClick={regenerate}>
+                        إعادة التوليد
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           ))}
@@ -168,6 +245,19 @@ export default function Chat() {
 
       <div className="composer">
         <form onSubmit={send}>
+          <select
+            className="model-pick"
+            value={model}
+            onChange={(event) => setModel(event.target.value)}
+            aria-label="النموذج"
+          >
+            <option value="">النموذج الافتراضي</option>
+            {MODELS.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </select>
           <textarea
             ref={taRef}
             value={input}

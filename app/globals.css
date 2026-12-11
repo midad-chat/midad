@@ -115,3 +115,26 @@ textarea { min-height: 120px; line-height: 1.7; resize: vertical; }
 .ok { color: #5ad19b; font-size: 14px; }
 
 .send.stop { background: #3a2030; color: #ffb3b3; border: 1px solid #5a2b3a; }
+
+.bubble .actions { display: flex; gap: 6px; margin-top: 8px; }
+.bubble .actions button {
+  background: transparent; border: 1px solid var(--line); color: var(--muted);
+  border-radius: 9px; padding: 4px 10px; font-size: 13px; cursor: pointer;
+}
+.bubble .actions button:hover { color: var(--text); }
+.bubble p { margin: 0 0 8px; }
+.bubble p:last-child { margin-bottom: 0; }
+.bubble pre { background: #0a0c11; border: 1px solid var(--line); border-radius: 10px; padding: 10px; overflow-x: auto; direction: ltr; text-align: left; }
+.bubble code { font-family: ui-monospace, Menlo, monospace; font-size: 14px; }
+.bubble table { border-collapse: collapse; width: 100%; margin: 8px 0; }
+.bubble th, .bubble td { border: 1px solid var(--line); padding: 6px 8px; }
+.bubble ul, .bubble ol { padding-inline-start: 22px; margin: 6px 0; }
+
+.model-pick {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+  padding: 10px 8px; max-width: 34vw; font-size: 13px; color: var(--text);
+}
+
+table.models { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.models th, table.models td { border-bottom: 1px solid var(--line); padding: 8px 6px; text-align: right; vertical-align: top; }
+table.models th { color: var(--muted); font-weight: 500; }
