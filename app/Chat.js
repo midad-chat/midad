@@ -65,11 +65,15 @@ export default function Chat() {
   const [busy, setBusy] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [error, setError] = useState('');
+  const [offline, setOffline] = useState(false);
   const endRef = useRef(null);
   const taRef = useRef(null);
   const abortRef = useRef(null);
   const [copiedIndex, setCopiedIndex] = useState(-1);
-  const [model, setModel] = useState('');
+  const [model, setModel] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    return window.localStorage.getItem('midad:model') || '';
+  });
   const [query, setQuery] = useState('');
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef(null);
@@ -258,6 +262,23 @@ export default function Chat() {
     }
   }
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem('midad:model', model || '');
+  }, [model]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const update = () => setOffline(!navigator.onLine);
+    update();
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    return () => {
+      window.removeEventListener('online', update);
+      window.removeEventListener('offline', update);
+    };
+  }, []);
+
   function onKeyDown(event) {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
@@ -282,8 +303,9 @@ export default function Chat() {
         <a className="icon-btn" href="/admin" aria-label="الإدارة">
           ⚙︎
         </a>
-        <button className="icon-btn" onClick={newChat}>
-          محادثة جديدة
+        <button className="icon-btn new-chat" onClick={newChat} aria-label="محادثة جديدة" title="محادثة جديدة">
+          <span className="label">محادثة جديدة</span>
+          <span className="plus">+</span>
         </button>
       </div>
 
@@ -332,6 +354,11 @@ export default function Chat() {
         </div>
       </div>
 
+      {offline && (
+        <div className="err" role="status">
+          لا يوجد اتصال بالإنترنت. الرسائل مش هتتبعت لحد ما الاتصال يرجع.
+        </div>
+      )}
       {error && <div className="err">{error}</div>}
 
       <div className="composer">

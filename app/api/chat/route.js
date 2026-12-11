@@ -87,10 +87,16 @@ export async function POST(request) {
         content: message,
       });
     }
-    await supabase
+    const { data: conversation } = await supabase
       .from('conversations')
-      .update({ updated_at: new Date().toISOString() })
-      .eq('id', conversationId);
+      .select('title')
+      .eq('id', conversationId)
+      .maybeSingle();
+    const patch = { updated_at: new Date().toISOString() };
+    if (!conversation?.title || conversation.title === 'محادثة جديدة') {
+      patch.title = String(message).replace(/\s+/g, ' ').trim().slice(0, 60);
+    }
+    await supabase.from('conversations').update(patch).eq('id', conversationId);
   }
 
   let systemContent = composeSystem(settings);
