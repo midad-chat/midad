@@ -39,7 +39,14 @@ export async function POST(request) {
   }
   const chunks = chunkText(extracted.text);
   if (!chunks.length) {
-    return NextResponse.json({ error: 'لم أجد نصاً في الملف' }, { status: 422 });
+    return NextResponse.json(
+      {
+        error:
+          'الملف يبدو صورة بلا نص مقروء، ولم أستطع استخراج أي كلام منه حتى بالتعرّف الضوئي. ' +
+          'لو كان مسحاً ضوئياً بجودة منخفضة، جرّب نسخة أوضح.',
+      },
+      { status: 422 }
+    );
   }
 
   const supabase = db();
@@ -65,7 +72,7 @@ export async function POST(request) {
   const { error: chunkError } = await supabase.from('document_chunks').insert(rows);
   if (chunkError) return NextResponse.json({ error: chunkError.message }, { status: 500 });
 
-  return NextResponse.json({ document, chunks: rows.length });
+  return NextResponse.json({ document, chunks: rows.length, ocr: Boolean(extracted.ocr) });
 }
 
 export async function DELETE(request) {

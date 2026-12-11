@@ -8,6 +8,7 @@
     "start": "next start"
   },
   "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
     "@supabase/supabase-js": "^2.45.4",
     "next": "^15.5.29",
     "pdf-parse": "^2.4.5",
@@ -16,6 +17,7 @@
     "react-markdown": "^10.1.0",
     "rehype-sanitize": "^6.0.0",
     "remark-gfm": "^4.0.1",
+    "tesseract.js": "^7.0.0",
     "unpdf": "^3.0.0"
   }
 }
