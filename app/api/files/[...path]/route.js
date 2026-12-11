@@ -12,7 +12,8 @@ export async function GET(request, context) {
   if (!path) return NextResponse.json({ error: 'missing path' }, { status: 400 });
   const file = await getFile(path);
   if (!file) return NextResponse.json({ error: 'not found' }, { status: 404 });
-  const name = path.split('/').pop() || 'file';
+  const requested = new URL(request.url).searchParams.get('name');
+  const name = requested || path.split('/').pop() || 'file';
   return new Response(file.bytes, {
     headers: {
       'Content-Type': file.mime,
