@@ -175,7 +175,9 @@ export async function POST(request) {
         .map((step) =>
           step.name === 'web_search'
             ? '🔎 بحثت في الويب عن: ' + (step.args.query || '')
-            : '📄 قرأت الرابط: ' + (step.args.url || '')
+            : step.name === 'web_fetch'
+              ? '📄 قرأت الرابط: ' + (step.args.url || '')
+              : '🧮 حسبت بالكود'
         )
         .join('\n') + '\n\n'
     : '';

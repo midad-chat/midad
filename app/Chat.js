@@ -156,6 +156,7 @@ export default function Chat() {
     } finally {
       abortRef.current = null;
       setBusy(false);
+      if (taRef.current) taRef.current.style.height = 'auto';
       taRef.current?.focus();
     }
   }
@@ -245,7 +246,7 @@ export default function Chat() {
   function autoGrow(event) {
     const el = event.target;
     el.style.height = 'auto';
-    el.style.height = Math.min(el.scrollHeight, window.innerHeight * 0.4) + 'px';
+    el.style.height = Math.min(el.scrollHeight, window.innerHeight * 0.25) + 'px';
   }
 
   return (
