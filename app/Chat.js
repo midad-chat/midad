@@ -443,7 +443,7 @@ export default function Chat() {
     }
   }
 
-  async function exportConversation() {
+  async function exportConversation(format = 'pdf') {
     if (!activeId) {
       setError('افتح محادثة أولاً لتصديرها.');
       return;
@@ -453,7 +453,7 @@ export default function Chat() {
       const res = await fetch('/api/export/conversation', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ conversationId: activeId }),
+        body: JSON.stringify({ conversationId: activeId, format }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.url) throw new Error(data.error || 'فشل التصدير');
