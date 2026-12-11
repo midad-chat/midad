@@ -384,11 +384,13 @@ export default function Chat() {
             <div className="field-tools">
               {busy ? (
                 <button className="send round stop" type="button" onClick={() => abortRef.current?.abort()} aria-label="إيقاف">
-                  <span aria-hidden="true">■</span>
+                  <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" /></svg>
                 </button>
               ) : (
                 <button className="send round" type="submit" disabled={!input.trim()} aria-label="إرسال">
-                  <span aria-hidden="true">↑</span>
+                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style={{ transform: 'scaleX(-1)' }}>
+                    <path d="M3.4 20.4l17.5-8.4c.8-.4.8-1.6 0-2L3.4 1.6c-.7-.3-1.4.3-1.2 1l2 6.4c.1.4.5.7.9.7l9.6.3-9.6.3c-.4 0-.8.3-.9.7l-2 6.4c-.2.7.5 1.3 1.2 1z" fill="currentColor" />
+                  </svg>
                 </button>
               )}
               <button
