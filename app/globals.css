@@ -39,6 +39,9 @@ a { color: var(--accent); }
 .topbar h1 { font-size: 17px; margin: 0; font-weight: 600; letter-spacing: .3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .topbar .new-chat .plus { display: none; }
 @media (max-width: 520px) {
+  .composer form { flex-wrap: wrap; row-gap: 8px; }
+  .composer textarea { order: -1; flex: 1 0 100%; width: 100%; max-height: 30vh; }
+  .composer .model-pick { flex: 1; max-width: none; }
   .topbar { gap: 6px; padding: 8px 10px; }
   .topbar .new-chat .label { display: none; }
   .topbar .new-chat .plus { display: inline; font-size: 20px; line-height: 1; }
