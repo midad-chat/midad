@@ -15,6 +15,26 @@ export const maxDuration = 60;
 
 const HISTORY_LIMIT = 40;
 
+function toolNoteFor(toolTrace, lastFailed) {
+  if (!toolTrace.length) return '';
+  return (
+    toolTrace
+      .map((step) =>
+        step.name === 'create_document'
+          ? '🗂 أنشأت المستند: ' + (step.args.title || '')
+          : step.name === 'web_search'
+            ? '🔎 بحثت في الويب عن: ' + (step.args.query || '')
+            : step.name === 'web_fetch'
+              ? lastFailed && lastFailed.name === 'web_fetch' && step.args.url === lastFailed.args.url
+                ? '📄 حاولت قراءة الرابط ولم يصل منه نص مقروء: ' + (step.args.url || '')
+                : '📄 قرأت الرابط: ' + (step.args.url || '')
+              : '🧮 حسبت بالكود'
+      )
+      .join('\n') + '\n\n'
+  );
+}
+
+
 export async function POST(request) {
   if (!(await hasSession())) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
@@ -208,21 +228,7 @@ export async function POST(request) {
   }
 
   const encoder = new TextEncoder();
-  const toolNote = toolTrace.length
-    ? toolTrace
-        .map((step) =>
-          step.name === 'create_document'
-            ? '🗂 أنشأت المستند: ' + (step.args.title || '')
-            : step.name === 'web_search'
-            ? '🔎 بحثت في الويب عن: ' + (step.args.query || '')
-            : step.name === 'web_fetch'
-              ? (lastFailed && lastFailed.name === 'web_fetch' && step.args.url === lastFailed.args.url
-                  ? '📄 حاولت قراءة الرابط ولم يصل منه نص مقروء: ' + (step.args.url || '')
-                  : '📄 قرأت الرابط: ' + (step.args.url || ''))
-              : '🧮 حسبت بالكود'
-        )
-        .join('\n') + '\n\n'
-    : '';
+  const toolNote = toolNoteFor(toolTrace, lastFailed);
   let answer = toolNote;
 
   const stream = new ReadableStream({
