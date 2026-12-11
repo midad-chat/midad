@@ -98,6 +98,8 @@ function toolNoteFor(toolTrace, lastFailed) {
   );
 }
 
+const EMPTY_LINE =
+  'النموذج رجّع رد فاضي المرة دي، ومفيش إجابة أقدر أعرضها. جرّب تبعت السؤال تاني.';
 const TOOL_FAIL_LINE =
   'معلش، مقدرتش أنفّذ ده دلوقتي: النموذج رجّع طلب أداة غير مفهوم، ومحبتش أعرضه لك كنص. جرّب تبعتها تاني بعد لحظة.';
 
@@ -302,6 +304,10 @@ export async function POST(request) {
         const seen = new Map();
         let lastFailed = null;
         const failedFetches = [];
+        const ctx = { sources: [] };
+        let naturalEnd = false;
+        let streamedChars = 0;
+        let answerBefore = 0;
         const documentLinks = [];
         const toolChars = Math.max(1500, Math.min(6000, Math.floor(budget * 0.5) * 3));
         let splitTried = false;
@@ -309,6 +315,7 @@ export async function POST(request) {
         if (body.tools !== false) {
           try {
             for (let round = 0; round < 3; round += 1) {
+              if (round === 2) naturalEnd = false;
               if (estimateMessages(payload) > budget) {
                 if (!splitTried) {
                   splitTried = true;
@@ -367,11 +374,13 @@ export async function POST(request) {
                   }
                 }
                 if (!turn.toolCalls.length) {
+                  naturalEnd = true;
                   push(TOOL_FAIL_LINE);
                   break;
                 }
               }
               if (!turn.toolCalls.length) {
+                naturalEnd = true;
                 if (round === 0 && turn.content) {
                   // No tool needed: answer straight away, no second round trip.
                   push(turn.content);
@@ -398,7 +407,7 @@ export async function POST(request) {
                   const traceStep = { name: call.function.name, args };
                   toolTrace.push(traceStep);
                   try {
-                    output = await runTool(call.function.name, args);
+                    output = await runTool(call.function.name, args, ctx);
                   } catch (error) {
                     output = 'فشلت الأداة: ' + error.message;
                   }
@@ -433,7 +442,10 @@ export async function POST(request) {
                   content: String(output).slice(0, toolChars),
                 });
               }
-              if (repeated || emptyResult) break;
+              if (repeated || emptyResult) {
+                naturalEnd = true;
+                break;
+              }
             }
           } catch (error) {
             // A tool round that hits the window ceiling is worth one split.
@@ -443,6 +455,16 @@ export async function POST(request) {
             } else if (!answer) {
               throw error;
             }
+          }
+          if (!naturalEnd && toolTrace.length) {
+            // The tool rounds ran out with no final answer turn: stop here and
+            // answer only from what was actually collected, saying so.
+            payload.push({
+              role: 'system',
+              content:
+                'وصلت لحد جولات البحث في هذه الرسالة. أجب الآن من المعلومات التي جمعتها فعلاً فقط، ' +
+                'ولا تطلب أدوات جديدة، واذكر بصراحة أي شيء لم تستطع التحقق منه.',
+            });
           }
           if (failedFetches.length) {
             payload.push({
@@ -474,6 +496,7 @@ export async function POST(request) {
         const toolNote = toolNoteFor(toolTrace, lastFailed) + (linkLines ? linkLines + '\n\n' : '');
         if (toolNote) push(toolNote);
 
+        answerBefore = answer.length;
         if (!answer) {
           // ---- the answer itself, streamed, with the same retry and fallback ----
           const started = await withFallback({
@@ -488,6 +511,9 @@ export async function POST(request) {
                 messages: payload,
               })[Symbol.asyncIterator]();
               const first = await iterator.next();
+              // An empty stream is a failure, not an answer: let the fallback
+              // try the next model instead of leaving an empty bubble.
+              if (first.done) throw new Error('empty stream');
               return { iterator, first };
             },
           });
@@ -504,6 +530,7 @@ export async function POST(request) {
           };
           const release = () => {
             if (held) {
+              streamedChars += held.length;
               push(held);
               held = '';
             }
@@ -512,6 +539,7 @@ export async function POST(request) {
           const feed = (text) => {
             if (!text) return;
             if (releasing) {
+              streamedChars += text.length;
               push(text);
               return;
             }
@@ -533,7 +561,7 @@ export async function POST(request) {
               held = '';
               let toolOutput = '';
               try {
-                toolOutput = await runTool(payloadCall.function.name, JSON.parse(payloadCall.function.arguments || '{}'));
+                toolOutput = await runTool(payloadCall.function.name, JSON.parse(payloadCall.function.arguments || '{}'), ctx);
               } catch (error) {
                 toolOutput = 'فشلت الأداة: ' + error.message;
               }
@@ -563,6 +591,22 @@ export async function POST(request) {
             } else {
               release();
             }
+          }
+        }
+        if (ctx.sources.length) {
+          const unique = [];
+          const usedUrls = new Set();
+          for (const item of ctx.sources) {
+            if (!item.url || usedUrls.has(item.url)) continue;
+            usedUrls.add(item.url);
+            unique.push(item);
+          }
+          if (unique.length) {
+            const list = unique
+              .slice(0, 6)
+              .map((item, index) => index + 1 + '. [' + (item.title || item.url) + '](' + item.url + ')')
+              .join('\n');
+            push('\n\n**المصادر**\n' + list);
           }
         }
       } catch (error) {
