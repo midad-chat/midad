@@ -423,6 +423,26 @@ export default function Chat() {
     }
   }
 
+  async function exportPdf(text) {
+    try {
+      setError('');
+      const firstUser = messages.find((m) => m.role === 'user');
+      const res = await fetch('/api/export/answer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: (firstUser?.content || 'إجابة مِداد').slice(0, 60),
+          markdown: text,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.url) throw new Error(data.error || 'فشل التصدير');
+      window.location.href = data.url;
+    } catch (err) {
+      setError('تعذر تصدير PDF: ' + err.message);
+    }
+  }
+
   async function copyText(text) {
     try {
       await navigator.clipboard.writeText(text);
@@ -618,6 +638,9 @@ export default function Chat() {
                   <div className="actions">
                     <button type="button" onClick={() => copyText(message.content)}>
                       {copiedIndex === index ? '✓ تم' : 'نسخ'}
+                    </button>
+                    <button type="button" onClick={() => exportPdf(message.content)}>
+                      PDF
                     </button>
                     {index === messages.length - 1 && (
                       <button type="button" onClick={regenerate}>
