@@ -248,6 +248,16 @@ export default function Chat() {
     const form = new FormData();
     form.append('file', file);
     try {
+      // The file belongs to the conversation it was uploaded into, so deleting
+      // that conversation is what removes it.
+      let conversationId = activeId;
+      if (!conversationId) {
+        const created = await fetch('/api/conversations', { method: 'POST' });
+        const payload = await created.json();
+        conversationId = payload.conversation?.id || '';
+        if (conversationId) setActiveId(conversationId);
+      }
+      form.append('conversationId', conversationId || '');
       const res = await fetch('/api/documents', { method: 'POST', body: form });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'فشل الرفع');
@@ -257,7 +267,8 @@ export default function Chat() {
           role: 'assistant',
           content:
             'أضفت الملف **' + data.document.filename + '** (' + data.chunks + ' مقطع' +
-            (data.ocr ? '، قُرئ بالتعرف الضوئي لأنه صورة' : '') +
+            (data.ocr ? '، قُرئ بالتعرف الضوئي' : '') +
+            (data.cached ? '، وكان مقروءاً من قبل فاستخدمت النص المحفوظ' : '') +
             '). اسألني عنه في أي وقت.',
         },
       ]);

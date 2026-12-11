@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server';
 import { hasSession } from '@/lib/auth';
 import { db } from '@/lib/db';
+import crypto from 'crypto';
 import { extractText } from '@/lib/extract';
 import { chunkText } from '@/lib/chunk';
+import { putObject, removeObject, uploadPath } from '@/lib/files';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -31,6 +33,39 @@ export async function POST(request) {
   }
 
   const buffer = Buffer.from(await file.arrayBuffer());
+  const hash = crypto.createHash('sha256').update(buffer).digest('hex');
+  const conversationId = String(form?.get('conversationId') || '').trim() || null;
+  const supabase = db();
+
+  // The same file uploaded again is read from what was already extracted, so a
+  // repeat question never pays for OCR twice.
+  const { data: existing } = await supabase
+    .from('documents')
+    .select('id,filename,page_count')
+    .eq('content_hash', hash)
+    .limit(1)
+    .maybeSingle();
+  if (existing) {
+    const { count } = await supabase
+      .from('document_chunks')
+      .select('id', { count: 'exact', head: true })
+      .eq('document_id', existing.id);
+    if (count) {
+      if (conversationId) {
+        await supabase
+          .from('document_chunks')
+          .update({ metadata: { filename: existing.filename, conversation_id: conversationId, hash } })
+          .eq('document_id', existing.id);
+      }
+      return NextResponse.json({
+        document: { id: existing.id, filename: existing.filename },
+        chunks: count,
+        ocr: false,
+        cached: true,
+      });
+    }
+  }
+
   let extracted;
   try {
     extracted = await extractText(buffer, file.name, file.type);
@@ -66,7 +101,14 @@ export async function POST(request) {
     );
   }
 
-  const supabase = db();
+  // Keep the original bytes: the document rows are only an index over them.
+  let stored = null;
+  try {
+    stored = await putObject(uploadPath(hash, file.name), file.type, buffer);
+  } catch {
+    stored = null;
+  }
+
   const { data: document, error: docError } = await supabase
     .from('documents')
     .insert({
@@ -74,6 +116,7 @@ export async function POST(request) {
       mime_type: file.type || null,
       byte_size: file.size,
       page_count: extracted.pageCount,
+      content_hash: hash,
       processing_status: 'ready',
     })
     .select('id,filename')
@@ -84,19 +127,42 @@ export async function POST(request) {
     document_id: document.id,
     chunk_index: index,
     content,
-    metadata: { filename: file.name },
+    metadata: { filename: file.name, conversation_id: conversationId, hash, storage_path: stored },
   }));
   const { error: chunkError } = await supabase.from('document_chunks').insert(rows);
   if (chunkError) return NextResponse.json({ error: chunkError.message }, { status: 500 });
 
-  return NextResponse.json({ document, chunks: rows.length, ocr: Boolean(extracted.ocr) });
+  return NextResponse.json({
+    document,
+    chunks: rows.length,
+    ocr: Boolean(extracted.ocr),
+    partial: Boolean(extracted.partial),
+    stored: Boolean(stored),
+  });
 }
 
 export async function DELETE(request) {
   if (!(await hasSession())) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  const id = new URL(request.url).searchParams.get('id');
+  const params = new URL(request.url).searchParams;
+  const id = params.get('id');
   if (!id) return NextResponse.json({ error: 'no id' }, { status: 400 });
-  const { error } = await db().from('documents').delete().eq('id', id);
+  const supabase = db();
+  const { data: doc } = await supabase
+    .from('documents')
+    .select('id,filename,content_hash')
+    .eq('id', id)
+    .maybeSingle();
+  await supabase.from('document_chunks').delete().eq('document_id', id);
+  const { error } = await supabase.from('documents').delete().eq('id', id);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  // The bytes stay unless this is the last document using them and the caller
+  // is deleting the conversation itself.
+  if (params.get('purge') === '1' && doc?.content_hash) {
+    const { count } = await supabase
+      .from('documents')
+      .select('id', { count: 'exact', head: true })
+      .eq('content_hash', doc.content_hash);
+    if (!count) await removeObject(uploadPath(doc.content_hash, doc.filename));
+  }
   return NextResponse.json({ ok: true });
 }
