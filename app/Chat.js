@@ -45,6 +45,7 @@ function readStream(raw, final = false) {
   let error = null;
   for (const line of lines) {
     if (line.startsWith('[[P]]')) progress = line.slice(5).trim();
+    else if (line.startsWith('[[M]]')) continue;
     else if (line.startsWith('[[E]]')) {
       try {
         error = JSON.parse(line.slice(5));

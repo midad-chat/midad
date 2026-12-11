@@ -47,7 +47,14 @@ export async function POST(request) {
     .replace(/\u0000/g, '')
     .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/g, '')
     .replace(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
-  const chunks = chunkText(clean);
+  // When the file had to be read optically and little came back, tell the model
+  // so it describes what was recovered instead of calling the file unreadable.
+  const note = extracted.partial
+    ? '[ملاحظة استخراج: هذا الملف قُرئ بالتعرف الضوئي وجزء من نصه غير واضح. ' +
+      'اذكر ما استطعت قراءته فعلاً، وقل بصراحة إن أجزاء منه غير مقروءة، ' +
+      'ولا تقل إن الملف كله غير مقروء.]\n\n'
+    : '';
+  const chunks = chunkText(note + clean);
   if (!chunks.length) {
     return NextResponse.json(
       {
