@@ -98,8 +98,8 @@ function toolNoteFor(toolTrace, lastFailed) {
   );
 }
 
-const EMPTY_LINE =
-  'النموذج رجّع رد فاضي المرة دي، ومفيش إجابة أقدر أعرضها. جرّب تبعت السؤال تاني.';
+const LEAK_LINE =
+  'النموذج خرج عن الموضوع في الرد ده، فمش هعرضه. جرّب تبعت السؤال تاني.';
 const TOOL_FAIL_LINE =
   'معلش، مقدرتش أنفّذ ده دلوقتي: النموذج رجّع طلب أداة غير مفهوم، ومحبتش أعرضه لك كنص. جرّب تبعتها تاني بعد لحظة.';
 
@@ -498,98 +498,153 @@ export async function POST(request) {
 
         answerBefore = answer.length;
         if (!answer) {
-          // ---- the answer itself, streamed, with the same retry and fallback ----
-          const started = await withFallback({
-            choice,
-            progress,
-            run: async (candidate) => {
-              usedModel = candidate.id;
-              const iterator = streamChat({
-                model: candidate.id,
-                provider: candidate.provider,
-                temperature: settings.temperature,
-                messages: payload,
-              })[Symbol.asyncIterator]();
-              const first = await iterator.next();
-              // An empty stream is a failure, not an answer: let the fallback
-              // try the next model instead of leaving an empty bubble.
-              if (first.done) throw new Error('empty stream');
-              return { iterator, first };
-            },
-          });
-          const iterator = started.iterator;
-          activeIterator = iterator;
-          // Hold the opening of the stream back until we know it is prose and
-          // not a tool-call payload the model wrote as text.
-          let held = '';
-          let releasing = false;
+          // ---- the answer itself, streamed ----
+          // A model that leaks English reasoning or comments on itself has not
+          // answered: the text is replaced, never shown next to a real answer.
+          const leakPhrases = /(^|\n)\s*(note:|let's|let us|i'm sorry|i am sorry|as an ai|assistant outputs|that generated|sure,? here)/i;
+          const latinHeavy = (line) => {
+            if (/https?:\/\//.test(line)) return false;
+            const letters = line.replace(/[^\p{L}]/gu, '');
+            if (letters.length < 40) return false;
+            const latin = (line.match(/[A-Za-z]/g) || []).length;
+            return latin / letters.length > 0.8;
+          };
+          const detectLeak = (text) => {
+            if (!text || !text.trim()) return false;
+            const arabic = (text.match(/[\u0600-\u06FF]/g) || []).length;
+            const letters = (text.match(/\p{L}/gu) || []).length || 1;
+            if (arabic / letters < 0.3) return false;
+            if (leakPhrases.test(text)) return true;
+            return text.split('\n').some(latinHeavy);
+          };
+
           const looksLikePayload = (text) => {
             const head = text.trimStart();
             if (!head.startsWith('{')) return false;
             return head.includes('"name"') || head.includes('"arguments"') || head.length < 24;
           };
-          const release = () => {
-            if (held) {
-              streamedChars += held.length;
-              push(held);
-              held = '';
-            }
-            releasing = true;
-          };
-          const feed = (text) => {
-            if (!text) return;
-            if (releasing) {
-              streamedChars += text.length;
-              push(text);
-              return;
-            }
-            held += text;
-            if (held.trimStart().length >= 24 || held.length > 400) {
-              if (!looksLikePayload(held)) release();
-              else if (held.length > 20000) release();
-            }
-          };
-          if (!started.first.done && started.first.value) feed(started.first.value);
-          while (true) {
-            const { value, done } = await iterator.next();
-            if (done) break;
-            if (value) feed(value);
-          }
-          if (!releasing && held) {
-            const payloadCall = coerceToolCall(held);
-            if (payloadCall) {
-              held = '';
-              let toolOutput = '';
-              try {
-                toolOutput = await runTool(payloadCall.function.name, JSON.parse(payloadCall.function.arguments || '{}'), ctx);
-              } catch (error) {
-                toolOutput = 'فشلت الأداة: ' + error.message;
+
+          const runStream = async (iterator, first) => {
+            activeIterator = iterator;
+            let held = '';
+            let releasing = false;
+            let text = '';
+            const release = () => {
+              if (held) {
+                text += held;
+                streamedChars += held.length;
+                push(held);
+                held = '';
               }
-              const args = (() => {
+              releasing = true;
+            };
+            const feed = (chunk) => {
+              if (!chunk) return;
+              if (releasing) {
+                text += chunk;
+                streamedChars += chunk.length;
+                push(chunk);
+                return;
+              }
+              held += chunk;
+              if (held.trimStart().length >= 24 || held.length > 400) {
+                if (!looksLikePayload(held)) release();
+                else if (held.length > 20000) release();
+              }
+            };
+            if (first.value) feed(first.value);
+            while (true) {
+              const step = await iterator.next();
+              if (step.done) break;
+              if (step.value) feed(step.value);
+            }
+            if (!releasing && held) {
+              const payloadCall = coerceToolCall(held);
+              if (payloadCall) {
+                held = '';
+                let toolOutput = '';
                 try {
-                  return JSON.parse(payloadCall.function.arguments || '{}');
-                } catch {
-                  return {};
+                  toolOutput = await runTool(payloadCall.function.name, JSON.parse(payloadCall.function.arguments || '{}'), ctx);
+                } catch (error) {
+                  toolOutput = 'فشلت الأداة: ' + error.message;
                 }
-              })();
-              if (payloadCall.function.name === 'create_document' && !toolOutput.startsWith('فشلت')) {
-                const pdf = /PDF:\s*(\S+)/.exec(toolOutput);
-                const docx = /DOCX:\s*(\S+)/.exec(toolOutput);
-                if (pdf || docx) {
-                  push(
-                    '📥 **' + String(args.title || 'مستند') + '**: ' +
-                      [pdf ? '[تحميل PDF](' + pdf[1] + ')' : null, docx ? '[تحميل DOCX](' + docx[1] + ')' : null]
-                        .filter(Boolean)
-                        .join(' · ')
-                  );
+                const args = (() => {
+                  try {
+                    return JSON.parse(payloadCall.function.arguments || '{}');
+                  } catch {
+                    return {};
+                  }
+                })();
+                if (payloadCall.function.name === 'create_document' && !toolOutput.startsWith('فشلت')) {
+                  const pdf = /PDF:\s*(\S+)/.exec(toolOutput);
+                  const docx = /DOCX:\s*(\S+)/.exec(toolOutput);
+                  if (pdf || docx) {
+                    push(
+                      '📥 **' + String(args.title || 'مستند') + '**: ' +
+                        [pdf ? '[تحميل PDF](' + pdf[1] + ')' : null, docx ? '[تحميل DOCX](' + docx[1] + ')' : null]
+                          .filter(Boolean)
+                          .join(' · ')
+                    );
+                  } else {
+                    push(TOOL_FAIL_LINE);
+                  }
                 } else {
                   push(TOOL_FAIL_LINE);
                 }
               } else {
-                push(TOOL_FAIL_LINE);
+                release();
               }
-            } else {
-              release();
+            }
+            return text;
+          };
+
+          const openStream = async (candidate) => {
+            usedModel = candidate.id;
+            const iterator = streamChat({
+              model: candidate.id,
+              provider: candidate.provider,
+              temperature: settings.temperature,
+              messages: payload,
+            })[Symbol.asyncIterator]();
+            const first = await iterator.next();
+            // An empty stream is a failure, not an answer.
+            if (first.done) throw new Error('empty stream');
+            return { iterator, first };
+          };
+
+          let leaked = false;
+          try {
+            const started = await withFallback({
+              choice,
+              progress,
+              run: (candidate) => openStream(candidate),
+            });
+            const text = await runStream(started.iterator, started.first);
+            leaked = detectLeak(text);
+          } catch (error) {
+            throw error;
+          }
+
+          if (leaked) {
+            const next = fallbackChoices(choice)[0];
+            // Drop whatever reached the browser and start the answer again.
+            send('\n[[R]]\n');
+            answer = '';
+            streamedChars = 0;
+            let fixed = false;
+            if (next) {
+              try {
+                const started = await openStream(next);
+                const text = await runStream(started.iterator, started.first);
+                fixed = !detectLeak(text) && Boolean(text.trim());
+              } catch {
+                fixed = false;
+              }
+            }
+            if (!fixed) {
+              send('\n[[R]]\n');
+              answer = '';
+              push(LEAK_LINE);
             }
           }
         }

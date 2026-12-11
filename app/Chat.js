@@ -46,6 +46,8 @@ function readStream(raw, final = false) {
   for (const line of lines) {
     if (line.startsWith('[[P]]')) progress = line.slice(5).trim();
     else if (line.startsWith('[[M]]')) continue;
+    // [[R]] means: throw away what arrived and take the answer that follows.
+    else if (line.startsWith('[[R]]')) answer = '';
     else if (line.startsWith('[[E]]')) {
       try {
         error = JSON.parse(line.slice(5));
