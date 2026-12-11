@@ -370,52 +370,52 @@ export default function Chat() {
             onChange={uploadFile}
             style={{ display: 'none' }}
           />
-          <button
-            className="icon-btn attach"
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            disabled={uploading}
-            aria-label="أرفق ملفاً"
-            title="أرفق ملفاً (PDF أو نص)"
-          >
-            {uploading ? '…' : '📎'}
-          </button>
-          <select
-            className="model-pick"
-            value={model}
-            onChange={(event) => setModel(event.target.value)}
-            aria-label="النموذج"
-          >
-            <option value="">النموذج الافتراضي</option>
-            {MODELS.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-          <textarea
-            ref={taRef}
-            value={input}
-            maxLength={8000}
-            onChange={(event) => setInput(event.target.value)}
-            onKeyDown={onKeyDown}
-            onInput={autoGrow}
-            placeholder="اكتب…"
-            rows={1}
-          />
-          {busy ? (
-            <button
-              className="send stop"
-              type="button"
-              onClick={() => abortRef.current?.abort()}
-            >
-              إيقاف
-            </button>
-          ) : (
-            <button className="send" type="submit" disabled={!input.trim()}>
-              إرسال
-            </button>
-          )}
+          <div className="field">
+            <textarea
+              ref={taRef}
+              value={input}
+              maxLength={8000}
+              onChange={(event) => setInput(event.target.value)}
+              onKeyDown={onKeyDown}
+              onInput={autoGrow}
+              placeholder="اكتب رسالتك…"
+              rows={1}
+            />
+            <div className="field-tools">
+              {busy ? (
+                <button className="send round stop" type="button" onClick={() => abortRef.current?.abort()} aria-label="إيقاف">
+                  <span aria-hidden="true">■</span>
+                </button>
+              ) : (
+                <button className="send round" type="submit" disabled={!input.trim()} aria-label="إرسال">
+                  <span aria-hidden="true">↑</span>
+                </button>
+              )}
+              <button
+                className="tool-btn attach"
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                disabled={uploading}
+                aria-label="أرفق ملفاً"
+                title="أرفق ملفاً (PDF أو نص)"
+              >
+                {uploading ? '…' : '📎'}
+              </button>
+              <select
+                className="model-pick"
+                value={model}
+                onChange={(event) => setModel(event.target.value)}
+                aria-label="النموذج"
+              >
+                <option value="">النموذج الافتراضي</option>
+                {MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
         </form>
       </div>
 
