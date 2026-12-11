@@ -211,7 +211,9 @@ export async function POST(request) {
   const toolNote = toolTrace.length
     ? toolTrace
         .map((step) =>
-          step.name === 'web_search'
+          step.name === 'create_document'
+            ? '🗂 أنشأت المستند: ' + (step.args.title || '')
+            : step.name === 'web_search'
             ? '🔎 بحثت في الويب عن: ' + (step.args.query || '')
             : step.name === 'web_fetch'
               ? (lastFailed && lastFailed.name === 'web_fetch' && step.args.url === lastFailed.args.url
