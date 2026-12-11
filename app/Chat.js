@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
@@ -154,7 +154,14 @@ function buildMarkdownComponents(openPreview) {
             className="doclink"
             onClick={(event) => {
               event.preventDefault();
-              openPreview({ url: link + (link.includes('?') ? '&' : '?') + 'inline=1', title: String(children) });
+              // The document's own HTML sits beside the PDF, so the preview
+              // renders inside the app instead of leaning on the phone's viewer.
+              const [path, search] = link.split('?');
+              const htmlPath = path.replace(/\.pdf$/i, '.html');
+              openPreview({
+                url: htmlPath + '?inline=1&' + (search || ''),
+                title: String(children).replace('تحميل', 'معاينة'),
+              });
             }}
           >
             {children}
@@ -707,7 +714,9 @@ export default function Chat() {
                 </button>
               </span>
             </header>
-            <iframe src={preview.url} title={preview.title} />
+            <div className="preview-body">
+              <iframe src={preview.url} title={preview.title} />
+            </div>
           </div>
         </div>
       )}
