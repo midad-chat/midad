@@ -49,6 +49,9 @@ export async function POST(request) {
   if (!message || !conversationId) {
     return NextResponse.json({ error: 'message and conversationId are required' }, { status: 400 });
   }
+  if (String(message).length > 8000) {
+    return NextResponse.json({ error: 'message too long' }, { status: 413 });
+  }
 
   const settings = await getSettings();
   const choice = resolveModel(body.model, settings.model);

@@ -50,10 +50,12 @@ a { color: var(--accent); }
 .msg { display: flex; margin-bottom: 14px; }
 .msg .bubble {
   max-width: 86%; padding: 11px 14px; border-radius: var(--radius);
-  white-space: pre-wrap; word-wrap: break-word; line-height: 1.75;
+  word-wrap: break-word; line-height: 1.85;
 }
 .msg.user { justify-content: flex-start; }
-.msg.user .bubble { background: var(--accent-soft); border: 1px solid #2b3d66; }
+.msg.user .bubble { background: var(--accent-soft); border: 1px solid #2b3d66; white-space: pre-wrap; }
+.bubble li { margin: 3px 0; }
+.bubble li > p { margin: 0; }
 .msg.assistant { justify-content: flex-end; }
 .msg.assistant .bubble { background: var(--panel-2); border: 1px solid var(--line); }
 

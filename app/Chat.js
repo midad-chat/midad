@@ -19,6 +19,22 @@ function normalizeMarkdown(text) {
   return text;
 }
 
+function arabicError(detail, fallback) {
+  try {
+    const parsed = JSON.parse(detail);
+    const map = {
+      'too many requests': 'استنى شوية قبل ما تبعت رسالة تانية.',
+      unauthorized: 'الجلسة انتهت، سجّل الدخول من جديد.',
+      'message and conversationId are required': 'الرسالة فاضية.',
+      'message too long': 'الرسالة طويلة جداً، اختصرها شوية.',
+    };
+    const raw = (parsed && parsed.error) || '';
+    return map[raw] || raw || fallback;
+  } catch {
+    return detail && detail.length < 200 && !/[<>{}]/.test(detail) ? detail : fallback;
+  }
+}
+
 const markdownComponents = {
   // react-markdown wraps blocks in <pre><code>; we render our own frame.
   pre: ({ children }) => <>{children}</>,
@@ -130,7 +146,7 @@ export default function Chat() {
 
       if (!res.ok) {
         const detail = await res.text();
-        throw new Error(detail || 'فشل الاتصال بالنموذج');
+        throw new Error(arabicError(detail, 'فشل الاتصال بالنموذج، جرّب تاني.'));
       }
 
       const reader = res.body.getReader();
@@ -177,7 +193,10 @@ export default function Chat() {
         ...prev,
         {
           role: 'assistant',
-          content: 'أضفت الملف **' + data.document.filename + '** (' + data.chunks + ' مقطع). اسألني عنه في أي وقت.',
+          content:
+            'أضفت الملف **' + data.document.filename + '** (' + data.chunks + ' مقطع' +
+            (data.ocr ? '، قُرئ بالتعرف الضوئي لأنه صورة' : '') +
+            '). اسألني عنه في أي وقت.',
         },
       ]);
     } catch (err) {
@@ -214,7 +233,10 @@ export default function Chat() {
         body: JSON.stringify({ conversationId: activeId, message: lastUser.content, regenerate: true, model: model || undefined }),
         signal: controller.signal,
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) {
+        const detail = await res.text();
+        throw new Error(arabicError(detail, 'تعذر إعادة التوليد، جرّب تاني.'));
+      }
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let answer = '';
@@ -347,6 +369,7 @@ export default function Chat() {
           <textarea
             ref={taRef}
             value={input}
+            maxLength={8000}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={onKeyDown}
             onInput={autoGrow}
