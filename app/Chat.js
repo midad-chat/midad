@@ -89,7 +89,15 @@ function dayLabel(value) {
 function shortDate(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' });
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  // An older chat keeps its own date, and a chat from another year says which
+  // year, so the list never quietly claims everything happened today.
+  return date.toLocaleDateString(
+    'ar-EG',
+    sameYear
+      ? { day: 'numeric', month: 'short' }
+      : { day: 'numeric', month: 'short', year: 'numeric' }
+  );
 }
 
 const STARTERS = [
@@ -98,12 +106,39 @@ const STARTERS = [
   'اشرح فكرة صعبة بمثال',
 ];
 
+// The model sometimes writes Arabic inside code (identifiers, string literals,
+// comments). The block stays left-to-right, and each Arabic run is isolated so
+// it displays in its own logical order instead of being reordered by the
+// surrounding LTR text.
+const ARABIC_RUN =
+  /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF](?:[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF\s_\-]*[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF])?/g;
+
+function isolateArabic(text) {
+  const value = String(text ?? '');
+  if (!/[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/.test(value)) return value;
+  const pieces = [];
+  let last = 0;
+  let match;
+  ARABIC_RUN.lastIndex = 0;
+  while ((match = ARABIC_RUN.exec(value)) !== null) {
+    if (match.index > last) pieces.push(value.slice(last, match.index));
+    pieces.push(
+      <span className="ar-run" dir="rtl" key={match.index}>
+        {match[0]}
+      </span>
+    );
+    last = match.index + match[0].length;
+  }
+  if (last < value.length) pieces.push(value.slice(last));
+  return pieces;
+}
+
 const markdownComponents = {
   // react-markdown wraps blocks in <pre><code>; we render our own frame.
   pre: ({ children }) => <>{children}</>,
   code: ({ className, children }) => {
     const language = /language-([\w+-]+)/.exec(className || '');
-    if (!language) return <code className="inline-code">{children}</code>;
+    if (!language) return <code className="inline-code">{isolateArabic(children)}</code>;
     return (
       <div className="codeblock">
         <div className="codehead">
@@ -113,7 +148,7 @@ const markdownComponents = {
           </button>
         </div>
         <pre>
-          <code>{children}</code>
+          <code>{isolateArabic(children)}</code>
         </pre>
       </div>
     );

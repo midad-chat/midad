@@ -190,7 +190,11 @@ a { color: var(--accent); }
   border-radius: 4px;
   padding: 1px 5px;
   direction: ltr;
-  display: inline-block;
+  unicode-bidi: isolate;
+  display: inline;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .codeblock {
@@ -218,6 +222,7 @@ a { color: var(--accent); }
   padding: 2px 4px;
 }
 .codeblock pre { margin: 0; padding: 12px; overflow-x: auto; direction: ltr; text-align: left; }
+.ar-run { unicode-bidi: isolate; }
 .codeblock code { font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace; font-size: 13px; line-height: 1.6; }
 
 .bubble .actions { display: flex; gap: 14px; margin-top: 10px; }
