@@ -246,6 +246,7 @@ export default function Chat() {
   const [escArmed, setEscArmed] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [historyIndex, setHistoryIndex] = useState(-1);
+  const [style, setStyle] = useState('');
   const sentRef = useRef([]);
   const [busy, setBusy] = useState(false);
   const [drawer, setDrawer] = useState(false);
@@ -330,6 +331,9 @@ export default function Chat() {
   }
 
   const trimmedInput = input.trim();
+  const completion = trimmedInput
+    ? STARTERS.find((item) => item.startsWith(trimmedInput) && item !== trimmedInput) || ''
+    : '';
   const loneLink = /^https?:\/\/\S+$/.test(trimmedInput) ? trimmedInput : '';
 
   function draftKey(id) {
@@ -338,7 +342,9 @@ export default function Chat() {
 
   async function send(event, override) {
     event?.preventDefault();
-    const text = (override ?? input).trim();
+    const baseText = (override ?? input).trim();
+    const styleNote = override || !style ? '' : '\n\n(أسلوب الرد المطلوب: ' + style + ')';
+    const text = baseText + styleNote;
     if (busy) {
       setHint('استنى شوية، لسه بجهّز الرد.');
       return;
@@ -620,6 +626,11 @@ export default function Chat() {
   }, []);
 
   function onKeyDown(event) {
+    if (event.key === 'Tab' && completion) {
+      event.preventDefault();
+      setInput(completion);
+      return;
+    }
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       send();
@@ -692,7 +703,8 @@ export default function Chat() {
   function autoGrow(event) {
     const el = event.target;
     el.style.height = 'auto';
-    el.style.height = Math.max(52, Math.min(el.scrollHeight, window.innerHeight * 0.25)) + 'px';
+    // Five lines is the cap; past that the box scrolls inside itself.
+    el.style.height = Math.max(52, Math.min(el.scrollHeight, 132)) + 'px';
   }
 
   return (
@@ -870,6 +882,7 @@ export default function Chat() {
               </button>
             )}
             {slow && <span className="note hint">بجهّز الرد…</span>}
+            {completion && <span className="note completion">Tab: {completion}</span>}
             {loneLink && <span className="note link-preview">رابط: {loneLink.replace(/^https?:\/\//, '').split('/')[0]}</span>}
             {input.length >= 1500 && (
               <span className={'note counter' + (input.length >= 4000 ? ' over' : '')}>
@@ -938,6 +951,16 @@ export default function Chat() {
               >
                 {uploading ? '…' : '📎'}
               </button>
+              <select
+                className="style-pick"
+                value={style}
+                onChange={(event) => setStyle(event.target.value)}
+                aria-label="أسلوب الرد"
+              >
+                <option value="">أسلوب الرد</option>
+                <option value="مختصر">مختصر</option>
+                <option value="مفصّل">مفصّل</option>
+              </select>
               <select
                 className="model-pick"
                 value={model}
