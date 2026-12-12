@@ -523,6 +523,9 @@ export async function POST(request) {
             const letters = (text.match(/\p{L}/gu) || []).length || 1;
             if (arabic / letters < 0.3) return false;
             if (leakPhrases.test(text)) return true;
+            // A stray character from another script (Devanagari, CJK, Cyrillic)
+            // inside an Arabic answer is a garbled token, not a word.
+            if (/[\u0900-\u097F\u4E00-\u9FFF\u3040-\u30FF\u0400-\u04FF\uAC00-\uD7AF]/.test(text)) return true;
             return text.split('\n').some(latinHeavy);
           };
 
