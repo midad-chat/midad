@@ -38,6 +38,7 @@ const FALLBACK_ORDER = [
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function hasKey(provider) {
+  if (provider === 'gemini' || provider === 'google') return Boolean(process.env.GEMINI_API_KEY);
   if (provider === 'openrouter') return Boolean(process.env.OPENROUTER_API_KEY);
   return Boolean(process.env.GROQ_API_KEY);
 }
@@ -180,7 +181,11 @@ export async function POST(request) {
   // but got facts wrong (it put Karnak in Aswan), and a wrong fast answer is
   // worse than a right one a second later. A slow model still fails over to the
   // fast one within the provider timeout, so a stall never becomes a long wait.
-  const choice = resolveModel(body.model, settings.model);
+  // Gemini flash is the first pick for Arabic answers when its key is present.
+  // Without the key the app behaves exactly as before: the owner's setting wins.
+  const preferred = process.env.GEMINI_API_KEY ? 'gemini-3.8-flash' : settings.model;
+  let choice = resolveModel(body.model, preferred);
+  if (!hasKey(choice.provider)) choice = resolveModel(undefined, settings.model);
   const supabase = db();
 
   let history = [];
