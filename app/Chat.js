@@ -243,6 +243,9 @@ export default function Chat() {
   const [undoText, setUndoText] = useState(null);
   const [slow, setSlow] = useState(false);
   const [escArmed, setEscArmed] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [historyIndex, setHistoryIndex] = useState(-1);
+  const sentRef = useRef([]);
   const [busy, setBusy] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [preview, setPreview] = useState(null);
@@ -320,6 +323,9 @@ export default function Chat() {
     loadConversations();
   }
 
+  const trimmedInput = input.trim();
+  const loneLink = /^https?:\/\/\S+$/.test(trimmedInput) ? trimmedInput : '';
+
   function draftKey(id) {
     return 'midad:draft:' + (id || 'new');
   }
@@ -339,6 +345,8 @@ export default function Chat() {
     setBusy(true);
     setError('');
     setHint('');
+    sentRef.current = [text, ...sentRef.current.filter((item) => item !== text)].slice(0, 3);
+    setHistoryIndex(-1);
     if (!override) {
       setInput('');
       if (typeof window !== 'undefined') window.localStorage.removeItem(draftKey(activeId));
@@ -418,12 +426,18 @@ export default function Chat() {
       setBusy(false);
       if (taRef.current) taRef.current.style.height = 'auto';
       taRef.current?.focus();
+      const box = taRef.current;
+      if (box) box.setSelectionRange(box.value.length, box.value.length);
     }
   }
 
-  async function uploadFile(event) {
+  function uploadFileFromInput(event) {
     const file = event.target.files?.[0];
     event.target.value = '';
+    if (file) uploadFileObject(file);
+  }
+
+  async function uploadFileObject(file) {
     if (!file) return;
     setUploading(true);
     setError('');
@@ -576,6 +590,17 @@ export default function Chat() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    const stop = (event) => event.preventDefault();
+    window.addEventListener('dragover', stop);
+    window.addEventListener('drop', stop);
+    return () => {
+      window.removeEventListener('dragover', stop);
+      window.removeEventListener('drop', stop);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
     const update = () => setOffline(!navigator.onLine);
     update();
     window.addEventListener('online', update);
@@ -595,6 +620,24 @@ export default function Chat() {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       send();
+      return;
+    }
+    if (event.key === 'ArrowUp' && sentRef.current.length && (!input || historyIndex >= 0)) {
+      event.preventDefault();
+      const next = Math.min(historyIndex + 1, sentRef.current.length - 1);
+      setHistoryIndex(next);
+      setInput(sentRef.current[next]);
+      requestAnimationFrame(() => {
+        const el = taRef.current;
+        if (el) el.setSelectionRange(el.value.length, el.value.length);
+      });
+      return;
+    }
+    if (event.key === 'ArrowDown' && historyIndex >= 0) {
+      event.preventDefault();
+      const next = historyIndex - 1;
+      setHistoryIndex(next);
+      setInput(next < 0 ? '' : sentRef.current[next]);
       return;
     }
     if (event.key === 'Escape' && input) {
@@ -778,13 +821,27 @@ export default function Chat() {
       {error && <div className="err">{error}</div>}
 
       <div className="composer">
-        <form onSubmit={send}>
+        <form
+          onSubmit={send}
+          className={dragging ? 'dragging' : undefined}
+          onDragOver={(event) => {
+            event.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(event) => {
+            event.preventDefault();
+            setDragging(false);
+            const dropped = event.dataTransfer?.files?.[0];
+            if (dropped) uploadFileObject(dropped);
+          }}
+        >
           <div className="disclaimer">ردود تجريبية • قد يخطئ مِداد</div>
           <input
             ref={fileRef}
             type="file"
             accept=".pdf,.txt,.md,.csv,.json"
-            onChange={uploadFile}
+            onChange={uploadFileFromInput}
             style={{ display: 'none' }}
           />
           <div className="composer-notes">
@@ -796,6 +853,7 @@ export default function Chat() {
               </button>
             )}
             {slow && <span className="note hint">بجهّز الرد…</span>}
+            {loneLink && <span className="note link-preview">رابط: {loneLink.replace(/^https?:\/\//, '').split('/')[0]}</span>}
             {input.length >= 1500 && (
               <span className={'note counter' + (input.length >= 4000 ? ' over' : '')}>
                 {input.length} / 4000
@@ -814,6 +872,15 @@ export default function Chat() {
               }}
               onKeyDown={onKeyDown}
               onInput={autoGrow}
+              onPaste={(event) => {
+                const html = event.clipboardData?.getData('text/html');
+                const text = event.clipboardData?.getData('text/plain');
+                if (!html || !text) return;
+                event.preventDefault();
+                const el = event.currentTarget;
+                const next = (input.slice(0, el.selectionStart) + text + input.slice(el.selectionEnd)).slice(0, 4000);
+                setInput(next);
+              }}
               placeholder="اكتب رسالتك…"
               rows={1}
             />
