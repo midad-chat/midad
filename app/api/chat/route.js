@@ -569,6 +569,19 @@ export async function POST(request) {
               if (step.done) break;
               if (step.value) feed(step.value);
             }
+            // A reasoning tag is not an answer: keep what the model wrote after
+            // it and drop everything before, including a repeated copy.
+            const thinkAt = text.lastIndexOf('</think>');
+            if (thinkAt !== -1) {
+              const after = text.slice(thinkAt + 8).replace(/<\/?think>/g, '').trim();
+              if (after) {
+                send('\n[[R]]\n');
+                answer = '';
+                streamedChars = 0;
+                push(after);
+                text = after;
+              }
+            }
             if (!releasing && held) {
               const payloadCall = coerceToolCall(held);
               if (payloadCall) {
