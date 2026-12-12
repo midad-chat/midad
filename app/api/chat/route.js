@@ -45,7 +45,7 @@ function hasKey(provider) {
 function fallbackChoices(primary) {
   // The fastest free model is tried first when the primary stalls or fails, so
   // a slow or unavailable model costs seconds, not half a minute.
-  const order = ['openai/gpt-oss-20b', ...FALLBACK_ORDER];
+  const order = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', ...FALLBACK_ORDER];
   return order.filter((id, index) => order.indexOf(id) === index).filter((id) => id !== primary.id)
     .map((id) => MODELS.find((model) => model.id === id))
     .filter((model) => model && hasKey(model.provider));
@@ -175,17 +175,12 @@ export async function POST(request) {
   }
 
   const settings = await getSettings();
-  const chosen = resolveModel(body.model, settings.model);
-  // Smart routing for speed: a short, ordinary question goes to the fastest
-  // free model, and anything longer, analytical or document-bound goes to the
-  // model the owner picked. The model that answered is always shown under the
-  // answer, so the choice is never hidden.
-  const FAST_MODEL = 'openai/gpt-oss-20b';
-  const heavy =
-    String(message || '').length > 120 ||
-    /مستند|فاتورة|عقد|شهادة|خطاب|سيرة|تحليل|قارن|اشرح بالتفصيل|كود|برنامج|احسب|ترجم/i.test(String(message || ''));
-  const fast = MODELS.find((model) => model.id === FAST_MODEL);
-  const choice = !heavy && fast && chosen.id !== FAST_MODEL ? fast : chosen;
+  // The owner's chosen model answers everything. Routing short questions to a
+  // faster model was tried and reverted: it answered in the same 2-3 seconds
+  // but got facts wrong (it put Karnak in Aswan), and a wrong fast answer is
+  // worse than a right one a second later. A slow model still fails over to the
+  // fast one within the provider timeout, so a stall never becomes a long wait.
+  const choice = resolveModel(body.model, settings.model);
   const supabase = db();
 
   let history = [];
