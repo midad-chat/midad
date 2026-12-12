@@ -628,7 +628,7 @@ export default function Chat() {
               <div className="bubble">
                 {message.role === 'assistant' ? (
                   <>
-                    {message.progress && !message.error && (
+                    {message.progress && !message.error && !message.content && (
                       <div className="progress">
                         <span className="pulse" aria-hidden="true" />
                         {message.progress}

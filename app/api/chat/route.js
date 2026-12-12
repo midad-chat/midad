@@ -43,7 +43,10 @@ function hasKey(provider) {
 }
 
 function fallbackChoices(primary) {
-  return FALLBACK_ORDER.filter((id) => id !== primary.id)
+  // The fastest free model is tried first when the primary stalls or fails, so
+  // a slow or unavailable model costs seconds, not half a minute.
+  const order = ['openai/gpt-oss-20b', ...FALLBACK_ORDER];
+  return order.filter((id, index) => order.indexOf(id) === index).filter((id) => id !== primary.id)
     .map((id) => MODELS.find((model) => model.id === id))
     .filter((model) => model && hasKey(model.provider));
 }
@@ -172,7 +175,17 @@ export async function POST(request) {
   }
 
   const settings = await getSettings();
-  const choice = resolveModel(body.model, settings.model);
+  const chosen = resolveModel(body.model, settings.model);
+  // Smart routing for speed: a short, ordinary question goes to the fastest
+  // free model, and anything longer, analytical or document-bound goes to the
+  // model the owner picked. The model that answered is always shown under the
+  // answer, so the choice is never hidden.
+  const FAST_MODEL = 'openai/gpt-oss-20b';
+  const heavy =
+    String(message || '').length > 120 ||
+    /مستند|فاتورة|عقد|شهادة|خطاب|سيرة|تحليل|قارن|اشرح بالتفصيل|كود|برنامج|احسب|ترجم/i.test(String(message || ''));
+  const fast = MODELS.find((model) => model.id === FAST_MODEL);
+  const choice = !heavy && fast && chosen.id !== FAST_MODEL ? fast : chosen;
   const supabase = db();
 
   let history = [];
