@@ -45,7 +45,7 @@ function hasKey(provider) {
 function fallbackChoices(primary) {
   // The fastest free model is tried first when the primary stalls or fails, so
   // a slow or unavailable model costs seconds, not half a minute.
-  const order = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', ...FALLBACK_ORDER];
+  const order = ['nvidia/nemotron-3-ultra-550b-a55b:free', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b', ...FALLBACK_ORDER];
   return order.filter((id, index) => order.indexOf(id) === index).filter((id) => id !== primary.id)
     .map((id) => MODELS.find((model) => model.id === id))
     .filter((model) => model && hasKey(model.provider));
