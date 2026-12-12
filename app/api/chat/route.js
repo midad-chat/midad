@@ -165,6 +165,9 @@ export async function POST(request) {
 
   const body = await request.json().catch(() => ({}));
   const message = String(body.message || '').trim();
+  // A reply-style preference is a directive to the model, never part of the
+  // user's own words: it is added to the system prompt, not to the message.
+  const style = String(body.style || '').trim().slice(0, 40);
   const conversationId = body.conversationId;
   const regenerate = Boolean(body.regenerate);
 
@@ -266,7 +269,9 @@ export async function POST(request) {
         }
 
         const budget = usableBudget(choice.provider);
-        const base = composeSystem(settings);
+        const base =
+          composeSystem(settings) +
+          (style ? '\n\nأسلوب الرد المطلوب في هذه الرسالة: ' + style + '. التزم به دون أن تذكره.' : '');
         const historyRoom = Math.max(400, budget - estimateTokens(base) - estimateTokens(message) - 700);
         let keptHistory = fitHistory(history, historyRoom);
         let contextText = buildContext(chunks);

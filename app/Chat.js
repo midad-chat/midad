@@ -342,9 +342,7 @@ export default function Chat() {
 
   async function send(event, override) {
     event?.preventDefault();
-    const baseText = (override ?? input).trim();
-    const styleNote = override || !style ? '' : '\n\n(أسلوب الرد المطلوب: ' + style + ')';
-    const text = baseText + styleNote;
+    const text = (override ?? input).trim();
     if (busy) {
       setHint('استنى شوية، لسه بجهّز الرد.');
       return;
@@ -382,7 +380,12 @@ export default function Chat() {
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ conversationId, message: text, model: model || undefined }),
+        body: JSON.stringify({
+          conversationId,
+          message: text,
+          model: model || undefined,
+          style: override ? undefined : style || undefined,
+        }),
         signal: controller.signal,
       });
 
