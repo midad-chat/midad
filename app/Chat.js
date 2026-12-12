@@ -278,6 +278,11 @@ export default function Chat() {
     loadConversations();
   }, [loadConversations]);
 
+  // The box is ready to type on the first load, no extra click.
+  useEffect(() => {
+    taRef.current?.focus();
+  }, []);
+
   // Drafts are per conversation, so switching chats or reloading never loses typing.
   useEffect(() => {
     if (typeof window === 'undefined') return;
