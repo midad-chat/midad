@@ -332,6 +332,7 @@ a { color: var(--accent); }
   padding: 6px 2px;
   max-height: 25vh;
   line-height: 1.6;
+  overscroll-behavior: contain;
   font-size: 15px;
 }
 .composer textarea::placeholder { color: #a09a8c; }
