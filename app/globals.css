@@ -300,6 +300,9 @@ a { color: var(--accent); }
   padding: 8px 16px calc(8px + env(safe-area-inset-bottom));
 }
 .composer form { max-width: 720px; margin: 0 auto; }
+.composer .follow-ups { display: flex; flex-wrap: wrap; gap: 6px; max-width: 720px; margin: 0 auto 6px; }
+.composer .chip { font: inherit; font-size: 12.5px; color: var(--ink); background: #efede2; border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px; cursor: pointer; }
+.composer .chip:hover { background: #e6e3d6; }
 .composer .disclaimer { text-align: center; font-size: 11.5px; color: var(--muted); margin-bottom: 4px; }
 .composer .composer-notes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 0; margin: 0 0 2px; }
 .composer .composer-notes:empty { display: none; }

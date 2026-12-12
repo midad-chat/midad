@@ -238,6 +238,7 @@ export default function Chat() {
   const [conversations, setConversations] = useState([]);
   const [activeId, setActiveId] = useState(null);
   const [messages, setMessages] = useState([]);
+  const [followUps, setFollowUps] = useState([]);
   const [input, setInput] = useState('');
   const [hint, setHint] = useState('');
   const [undoText, setUndoText] = useState(null);
@@ -350,6 +351,7 @@ export default function Chat() {
     setBusy(true);
     setError('');
     setHint('');
+    setFollowUps([]);
     sentRef.current = [text, ...sentRef.current.filter((item) => item !== text)].slice(0, 3);
     setHistoryIndex(-1);
     if (!override) {
@@ -413,6 +415,7 @@ export default function Chat() {
         apply(false);
       }
       apply(true);
+      setFollowUps(['اختصرها في سطر واحد', 'اشرحها بمثال بسيط', 'اكتب أهم النقاط كخطوات']);
       loadConversations();
     } catch (err) {
       if (err.name !== 'AbortError') {
@@ -826,6 +829,15 @@ export default function Chat() {
       {error && <div className="err">{error}</div>}
 
       <div className="composer">
+        {followUps.length > 0 && !busy && (
+          <div className="follow-ups">
+            {followUps.map((item) => (
+              <button key={item} type="button" className="chip" onClick={() => send(null, item)}>
+                {item}
+              </button>
+            ))}
+          </div>
+        )}
         <form
           onSubmit={send}
           className={dragging ? 'dragging' : undefined}
