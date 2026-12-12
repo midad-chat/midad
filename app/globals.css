@@ -301,6 +301,15 @@ a { color: var(--accent); }
 }
 .composer form { max-width: 720px; margin: 0 auto; }
 .composer .disclaimer { text-align: center; font-size: 11.5px; color: var(--muted); margin-bottom: 4px; }
+.composer .composer-notes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 0; margin: 0 0 2px; }
+.composer .composer-notes:empty { display: none; }
+.composer .note { font-size: 11.5px; color: var(--muted); background: none; border: 0; padding: 0; }
+.composer .note.hint { color: #8a6d3b; }
+.composer .note.undo { color: var(--accent); cursor: pointer; text-decoration: underline; }
+.composer .note.counter { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.composer .note.counter.over { color: var(--danger); font-weight: 600; }
+.composer .conn-dot { width: 7px; height: 7px; border-radius: 50%; background: #2f9e6f; flex: 0 0 auto; }
+.composer .conn-dot.off { background: #b3ad9d; }
 .composer .field {
   display: flex;
   align-items: flex-end;

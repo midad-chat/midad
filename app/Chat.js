@@ -239,6 +239,10 @@ export default function Chat() {
   const [activeId, setActiveId] = useState(null);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
+  const [hint, setHint] = useState('');
+  const [undoText, setUndoText] = useState(null);
+  const [slow, setSlow] = useState(false);
+  const [escArmed, setEscArmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [preview, setPreview] = useState(null);
@@ -271,6 +275,20 @@ export default function Chat() {
     loadConversations();
   }, [loadConversations]);
 
+  // Drafts are per conversation, so switching chats or reloading never loses typing.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    setInput(window.localStorage.getItem(draftKey(activeId)) || '');
+    setEscArmed(false);
+    setUndoText(null);
+  }, [activeId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (input) window.localStorage.setItem(draftKey(activeId), input);
+    else window.localStorage.removeItem(draftKey(activeId));
+  }, [input, activeId]);
+
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' });
   }, [messages]);
@@ -302,14 +320,30 @@ export default function Chat() {
     loadConversations();
   }
 
+  function draftKey(id) {
+    return 'midad:draft:' + (id || 'new');
+  }
+
   async function send(event, override) {
     event?.preventDefault();
     const text = (override ?? input).trim();
-    if (!text || busy) return;
+    if (busy) {
+      setHint('استنى شوية، لسه بجهّز الرد.');
+      return;
+    }
+    if (!text) {
+      setHint('اكتب رسالة الأول.');
+      return;
+    }
 
     setBusy(true);
     setError('');
-    if (!override) setInput('');
+    setHint('');
+    if (!override) {
+      setInput('');
+      if (typeof window !== 'undefined') window.localStorage.removeItem(draftKey(activeId));
+    }
+    const slowTimer = window.setTimeout(() => setSlow(true), 3000);
     setMessages((prev) => [...prev, { role: 'user', content: text }, { role: 'assistant', content: '' }]);
 
     try {
@@ -378,6 +412,8 @@ export default function Chat() {
       }
       loadConversations();
     } finally {
+      window.clearTimeout(slowTimer);
+      setSlow(false);
       abortRef.current = null;
       setBusy(false);
       if (taRef.current) taRef.current.style.height = 'auto';
@@ -551,10 +587,55 @@ export default function Chat() {
   }, []);
 
   function onKeyDown(event) {
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      send();
+      return;
+    }
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       send();
+      return;
     }
+    if (event.key === 'Escape' && input) {
+      event.preventDefault();
+      if (escArmed) {
+        clearInput();
+        setEscArmed(false);
+      } else {
+        setEscArmed(true);
+      }
+    }
+  }
+
+  function clearInput() {
+    if (!input) return;
+    const previous = input;
+    setInput('');
+    setUndoText(previous);
+    setEscArmed(false);
+    window.setTimeout(() => {
+      setUndoText((current) => (current === previous ? null : current));
+    }, 2000);
+  }
+
+  function undoClear() {
+    const previous = undoText;
+    setUndoText(null);
+    if (previous) setInput(previous);
+    taRef.current?.focus();
+  }
+
+  function reuseLastQuestion() {
+    const last = [...messages].reverse().find((m) => m.role === 'user');
+    if (!last) return;
+    setInput(last.content || '');
+    setHint('');
+    requestAnimationFrame(() => {
+      taRef.current?.focus();
+      const el = taRef.current;
+      if (el) el.setSelectionRange(el.value.length, el.value.length);
+    });
   }
 
   function autoGrow(event) {
@@ -706,12 +787,31 @@ export default function Chat() {
             onChange={uploadFile}
             style={{ display: 'none' }}
           />
+          <div className="composer-notes">
+            {hint && <span className="note hint">{hint}</span>}
+            {escArmed && <span className="note hint">اضغط Esc تاني للمسح.</span>}
+            {undoText !== null && (
+              <button type="button" className="note undo" onClick={undoClear}>
+                تم المسح — تراجع
+              </button>
+            )}
+            {slow && <span className="note hint">بجهّز الرد…</span>}
+            {input.length >= 1500 && (
+              <span className={'note counter' + (input.length >= 4000 ? ' over' : '')}>
+                {input.length} / 4000
+              </span>
+            )}
+          </div>
           <div className="field">
             <textarea
               ref={taRef}
               value={input}
-              maxLength={8000}
-              onChange={(event) => setInput(event.target.value)}
+              maxLength={4000}
+              onChange={(event) => {
+                setInput(event.target.value);
+                if (hint) setHint('');
+                if (escArmed) setEscArmed(false);
+              }}
               onKeyDown={onKeyDown}
               onInput={autoGrow}
               placeholder="اكتب رسالتك…"
@@ -723,10 +823,25 @@ export default function Chat() {
                   <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" /></svg>
                 </button>
               ) : (
-                <button className="send round" type="submit" disabled={!input.trim()} aria-label="إرسال">
+                <button className="send round" type="submit" aria-label="إرسال">
                   <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style={{ transform: 'scaleX(-1)' }}>
                     <path d="M3.4 20.4l17.5-8.4c.8-.4.8-1.6 0-2L3.4 1.6c-.7-.3-1.4.3-1.2 1l2 6.4c.1.4.5.7.9.7l9.6.3-9.6.3c-.4 0-.8.3-.9.7l-2 6.4c-.2.7.5 1.3 1.2 1z" fill="currentColor" />
                   </svg>
+                </button>
+              )}
+              <span
+                className={'conn-dot' + (offline ? ' off' : '')}
+                title={offline ? 'لا يوجد اتصال' : 'متصل'}
+                aria-label={offline ? 'لا يوجد اتصال' : 'متصل'}
+              />
+              {input && (
+                <button className="tool-btn" type="button" onClick={clearInput} aria-label="امسح النص" title="امسح النص">
+                  ✕
+                </button>
+              )}
+              {!busy && messages.some((m) => m.role === 'user') && (
+                <button className="tool-btn" type="button" onClick={reuseLastQuestion} aria-label="السؤال السابق" title="رجّع آخر سؤال للصندوق">
+                  ⤺
                 </button>
               )}
               <button
