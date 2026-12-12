@@ -91,6 +91,12 @@ export async function POST(request) {
         });
       const children = [line(title, { bold: true, size: 34, color: '0F2B3D', after: 200 })];
       children.push(line('تاريخ المحادثة: ' + arabicDate(conversation.created_at), { color: '6B7D8C', after: 300 }));
+      const plain = (text) =>
+        String(text)
+          .replace(/\*\*([^*]+)\*\*/g, '$1')
+          .replace(/`([^`]+)`/g, '$1')
+          .replace(/^#{1,6}\s*/gm, '')
+          .replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '$1 ($2)');
       for (const message of messages) {
         children.push(
           line(message.role === 'user' ? 'أنت' : 'مِداد', {
@@ -101,7 +107,7 @@ export async function POST(request) {
           })
         );
         for (const para of String(message.content).split(/\n{2,}/)) {
-          const text = para.trim();
+          const text = plain(para).trim();
           if (text) children.push(line(text, { after: 140 }));
         }
       }
