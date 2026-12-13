@@ -183,7 +183,23 @@ export async function POST(request) {
     return NextResponse.json({ error: 'message too long' }, { status: 413 });
   }
 
-  const settings = await getSettings();
+  const supabase = db();
+  // The settings row and the conversation history are independent reads. Asking
+  // for both at once takes one round trip off the path to the first character,
+  // which is the difference between the answer starting in one second and three.
+  const [settings, historyRows, preloadedChunks] = await Promise.all([
+    getSettings(),
+    supabase
+      .from('messages')
+      .select('role,content')
+      .eq('conversation_id', conversationId)
+      .order('created_at', { ascending: true })
+      .limit(HISTORY_LIMIT)
+      .then((result) => result.data || []),
+    // Document retrieval runs beside the reads, not after them: it is the same
+    // round trip to the database either way.
+    searchChunks(message).catch(() => []),
+  ]);
   // The owner's chosen model answers everything. Routing short questions to a
   // faster model was tried and reverted: it answered in the same 2-3 seconds
   // but got facts wrong (it put Karnak in Aswan), and a wrong fast answer is
@@ -194,48 +210,50 @@ export async function POST(request) {
   const preferred = process.env.GEMINI_API_KEY ? 'gemini-3.8-flash' : settings.model;
   let choice = resolveModel(body.model, preferred);
   if (!hasKey(choice.provider)) choice = resolveModel(undefined, settings.model);
-  const supabase = db();
 
-  let history = [];
-  if (settings.history_enabled) {
-    if (regenerate) {
-      // Drop the previous answer so the new one replaces it instead of stacking.
-      const { data: last } = await supabase
-        .from('messages')
-        .select('id,role')
-        .eq('conversation_id', conversationId)
-        .order('created_at', { ascending: false })
-        .limit(1);
-      if (last && last[0] && last[0].role === 'assistant') {
-        await supabase.from('messages').delete().eq('id', last[0].id);
-      }
-    }
-    const { data } = await supabase
+  let history = settings.history_enabled ? historyRows : [];
+  if (regenerate) {
+    // Drop the previous answer so the new one replaces it instead of stacking.
+    const { data: last } = await supabase
       .from('messages')
-      .select('role,content')
+      .select('id,role')
       .eq('conversation_id', conversationId)
-      .order('created_at', { ascending: true })
-      .limit(HISTORY_LIMIT);
-    history = data || [];
-
-    if (!regenerate) {
-      await supabase.from('messages').insert({
-        conversation_id: conversationId,
-        role: 'user',
-        content: message,
-      });
+      .order('created_at', { ascending: false })
+      .limit(1);
+    if (last && last[0] && last[0].role === 'assistant') {
+      await supabase.from('messages').delete().eq('id', last[0].id);
+      history = history.filter((row, index) => index < history.length - 1 || row.role !== 'assistant');
     }
-    const { data: conversation } = await supabase
-      .from('conversations')
-      .select('title')
-      .eq('id', conversationId)
-      .maybeSingle();
-    const patch = { updated_at: new Date().toISOString() };
-    if (!conversation?.title || conversation.title === 'محادثة جديدة') {
-      patch.title = String(message).replace(/\s+/g, ' ').trim().slice(0, 60);
-    }
-    await supabase.from('conversations').update(patch).eq('id', conversationId);
   }
+
+  // Storing the turn is not on the way to the answer: it runs while the model
+  // is already writing, and is awaited before the reply is stored so the two
+  // keep their order.
+  const savedTurn = settings.history_enabled
+    ? (async () => {
+        try {
+          if (!regenerate) {
+            await supabase.from('messages').insert({
+              conversation_id: conversationId,
+              role: 'user',
+              content: message,
+            });
+          }
+          const { data: conversation } = await supabase
+            .from('conversations')
+            .select('title')
+            .eq('id', conversationId)
+            .maybeSingle();
+          const patch = { updated_at: new Date().toISOString() };
+          if (!conversation?.title || conversation.title === 'محادثة جديدة') {
+            patch.title = String(message).replace(/\s+/g, ' ').trim().slice(0, 60);
+          }
+          await supabase.from('conversations').update(patch).eq('id', conversationId);
+        } catch {
+          // a failed write must never stop the answer
+        }
+      })()
+    : Promise.resolve();
 
   const encoder = new TextEncoder();
   let answer = '';
@@ -266,12 +284,13 @@ export async function POST(request) {
 
       try {
         // ---- what the model is allowed to see, sized to the free window ----
-        let chunks = [];
-        try {
-          chunks = await searchChunks(message);
-          if (!chunks.length) chunks = await recentChunks();
-        } catch {
-          // retrieval is best effort; a miss must never block the answer
+        let chunks = preloadedChunks;
+        if (!chunks.length) {
+          try {
+            chunks = await recentChunks();
+          } catch {
+            // retrieval is best effort; a miss must never block the answer
+          }
         }
 
         const budget = usableBudget(choice.provider);
@@ -734,6 +753,7 @@ export async function POST(request) {
         log({ status: 'completed', chars: answer.length, model: usedModel });
         if (settings.history_enabled && answer.trim()) {
           try {
+            await savedTurn;
             await supabase.from('messages').insert({
               conversation_id: conversationId,
               role: 'assistant',
