@@ -209,7 +209,8 @@ a { color: var(--accent); }
 
 .msg ol { list-style-type: arabic-indic; padding-inline-start: 1.6em; }
 .msg ul { padding-inline-start: 1.4em; }
-.msg .answer-meta { margin-top: 8px; font-size: 11px; color: var(--muted); }
+.msg.assistant .bubble { display: flex; flex-direction: column; }
+.msg .answer-meta { order: 10; margin-top: 10px; font-size: 11px; color: var(--muted); }
 .msg .table-wrap { max-width: 100%; overflow-x: auto; margin: 10px 0; -webkit-overflow-scrolling: touch; }
 .msg .table-wrap table { border-collapse: collapse; min-width: 0; }
 .msg .table-wrap th, .msg .table-wrap td { border: 1px solid var(--line); padding: 6px 10px; text-align: start; }
