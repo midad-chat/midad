@@ -269,6 +269,7 @@ export default function Chat() {
   const [slow, setSlow] = useState(false);
   const [escArmed, setEscArmed] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [dragPreview, setDragPreview] = useState('');
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [style, setStyle] = useState('');
   const [pending, setPending] = useState([]);
@@ -1205,11 +1206,21 @@ export default function Chat() {
           onDragOver={(event) => {
             event.preventDefault();
             setDragging(true);
+            // Show what is about to land, so a dropped image is never a surprise.
+            if (!dragPreview) {
+              const item = Array.from(event.dataTransfer?.items || []).find((entry) => entry.type.startsWith('image/'));
+              const file = item?.getAsFile?.();
+              if (file) setDragPreview(URL.createObjectURL(file));
+            }
           }}
-          onDragLeave={() => setDragging(false)}
+          onDragLeave={() => {
+            setDragging(false);
+            setDragPreview('');
+          }}
           onDrop={(event) => {
             event.preventDefault();
             setDragging(false);
+            setDragPreview('');
             const dropped = event.dataTransfer?.files?.[0];
             if (dropped) uploadFileObject(dropped);
           }}
@@ -1222,6 +1233,13 @@ export default function Chat() {
             onChange={uploadFileFromInput}
             style={{ display: 'none' }}
           />
+          {dragPreview && (
+            <div className="drag-preview">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={dragPreview} alt="" />
+              <span>أفلت الصورة لإرفاقها</span>
+            </div>
+          )}
           {(pending.length > 0 || rejected) && (
             <div className="attach-row">
               {pending.map((item) => (
