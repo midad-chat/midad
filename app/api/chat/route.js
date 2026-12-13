@@ -599,6 +599,18 @@ export async function POST(request) {
               }
               if (repeated || emptyResult) {
                 naturalEnd = true;
+                if (emptyResult && round < 2) {
+                  // A tool that found nothing is not an answer: say so plainly
+                  // and answer from what the model knows, marked as unverified.
+                  payload.push({
+                    role: 'system',
+                    content:
+                      'الأداة لم تُرجع أي نتيجة. اكتب الآن إجابة قصيرة من معرفتك، وابدأها بجملة واحدة ' +
+                      'صريحة بأنك لم تستطع التحقق من هذا الآن. لا تخترع مصادر، ولا تقل إنك بحثت، ' +
+                      'ولا تعتذر أكثر من سطر واحد.',
+                  });
+                  continue;
+                }
                 break;
               }
             }
@@ -652,6 +664,7 @@ export async function POST(request) {
         // The note is a status line, not an answer: measuring the answer before
         // the note is what decides whether an answer still has to be written.
         answerBefore = answer.length;
+        const noteLength = toolNote ? toolNote.length : 0;
         if (toolNote) push(toolNote);
 
         if (answerBefore === 0) {
@@ -924,6 +937,11 @@ export async function POST(request) {
               push(LEAK_LINE);
             }
           }
+        }
+        if (noteLength && answer.length === noteLength) {
+          // Nothing but the status line arrived: never leave the reader with a
+          // search note and silence.
+          push('\nمش قادر أتأكد من ده دلوقتي، والبحث لم يرجع نتيجة. ');
         }
         if (ctx.sources.length) {
           const unique = [];
