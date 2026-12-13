@@ -942,6 +942,10 @@ export async function POST(request) {
           // Nothing but the status line arrived: never leave the reader with a
           // search note and silence.
           push('\nمش قادر أتأكد من ده دلوقتي، والبحث لم يرجع نتيجة. ');
+        } else if (!answer.trim()) {
+          // Whatever happened above, an empty turn is never sent: the reader
+          // always gets one honest line instead of nothing.
+          push('مش قادر أجهّز إجابة دلوقتي. جرّب تبعت السؤال تاني بعد لحظة.');
         }
         if (ctx.sources.length) {
           const unique = [];
