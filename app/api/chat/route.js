@@ -184,6 +184,10 @@ export async function POST(request) {
   }
 
   const supabase = db();
+  // Everything the answer needs from the database runs in one preparation step
+  // that the stream awaits. The response itself is handed back first, so the
+  // progress line reaches the owner while these reads are still in flight.
+  const prep = (async () => {
   // The settings row and the conversation history are independent reads. Asking
   // for both at once takes one round trip off the path to the first character,
   // which is the difference between the answer starting in one second and three.
@@ -255,9 +259,12 @@ export async function POST(request) {
       })()
     : Promise.resolve();
 
+    return { settings, choice, history, savedTurn, chunks: preloadedChunks };
+  })();
+
   const encoder = new TextEncoder();
   let answer = '';
-  let usedModel = choice.id;
+  let usedModel = '';
   let activeIterator = null;
   let cutShort = false;
   const stream = new ReadableStream({
@@ -282,9 +289,30 @@ export async function POST(request) {
         send(ERROR + JSON.stringify(info) + '\n');
       };
 
+      // The first byte leaves before the database is touched, so the owner sees
+      // that the message landed even when a read is slow.
+      progress('بجهّز الرد…');
+
+      let settings;
+      let choice;
+      let history;
+      let savedTurn;
+      let chunks;
+      try {
+        const ready = await prep;
+        settings = ready.settings;
+        choice = ready.choice;
+        history = ready.history;
+        savedTurn = ready.savedTurn;
+        chunks = ready.chunks;
+        usedModel = choice.id;
+      } catch (error) {
+        fail(error);
+        return;
+      }
+
       try {
         // ---- what the model is allowed to see, sized to the free window ----
-        let chunks = preloadedChunks;
         if (!chunks.length) {
           try {
             chunks = await recentChunks();
