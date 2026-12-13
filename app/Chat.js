@@ -277,6 +277,7 @@ export default function Chat() {
   const [plusOpen, setPlusOpen] = useState(false);
   const [quiet, setQuiet] = useState(false);
   const [awaiting, setAwaiting] = useState(false);
+  const [assisting, setAssisting] = useState('');
   const [interrupted, setInterrupted] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
@@ -938,6 +939,36 @@ export default function Chat() {
     }
   }
 
+  async function assist(task) {
+    const text = input.trim();
+    if (!text || assisting) return;
+    setAssisting(task);
+    setHint(task === 'proofread' ? 'بصيغ السؤال…' : 'بترجم السؤال…');
+    try {
+      const res = await fetch('/api/assist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, task }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.text) throw new Error(data.error || 'فشل الطلب');
+      setInput(String(data.text).slice(0, 4000));
+      setHint('');
+      requestAnimationFrame(() => {
+        const el = taRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(el.value.length, el.value.length);
+        }
+      });
+    } catch (error) {
+      setHint('تعذر تنفيذ الطلب: ' + error.message);
+      window.setTimeout(() => setHint(''), 4000);
+    } finally {
+      setAssisting('');
+    }
+  }
+
   function clearInput() {
     if (!input) return;
     const previous = input;
@@ -1273,6 +1304,30 @@ export default function Chat() {
                 title={offline ? 'لا يوجد اتصال' : 'متصل'}
                 aria-label={offline ? 'لا يوجد اتصال' : 'متصل'}
               />
+              {input.trim().length > 2 && (
+                <button
+                  className="tool-btn"
+                  type="button"
+                  onClick={() => assist('proofread')}
+                  disabled={assisting}
+                  aria-label="صياغة أفضل"
+                  title="صياغة أفضل"
+                >
+                  {assisting === 'proofread' ? '…' : '✎'}
+                </button>
+              )}
+              {input.trim().length > 2 && (
+                <button
+                  className="tool-btn"
+                  type="button"
+                  onClick={() => assist('translate')}
+                  disabled={assisting}
+                  aria-label="ترجم سؤالي"
+                  title="ترجم سؤالي للإنجليزية"
+                >
+                  {assisting === 'translate' ? '…' : '🌐'}
+                </button>
+              )}
               {input && (
                 <button className="tool-btn" type="button" onClick={clearInput} aria-label="امسح النص" title="امسح النص">
                   ✕
