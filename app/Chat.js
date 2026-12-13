@@ -55,9 +55,10 @@ function readStream(raw, final = false) {
   let answer = '';
   let progress = '';
   let error = null;
+  let model = '';
   for (const line of lines) {
     if (line.startsWith('[[P]]')) progress = line.slice(5).trim();
-    else if (line.startsWith('[[M]]')) continue;
+    else if (line.startsWith('[[M]]')) model = line.slice(5).trim();
     // [[R]] means: throw away what arrived and take the answer that follows.
     else if (line.startsWith('[[R]]')) answer = '';
     else if (line.startsWith('[[E]]')) {
@@ -68,7 +69,7 @@ function readStream(raw, final = false) {
       }
     } else answer += line + '\n';
   }
-  return { answer: final ? answer.replace(/\n$/, '') : answer, progress, error };
+  return { answer: final ? answer.replace(/\n$/, '') : answer, progress, error, model };
 }
 
 // Both error shapes the API can send: {error:{arabic,detail}} and {error:'code'}.
@@ -315,6 +316,7 @@ export default function Chat() {
   const taRef = useRef(null);
   const abortRef = useRef(null);
   const [copiedIndex, setCopiedIndex] = useState(-1);
+  const [available, setAvailable] = useState(null);
   const [model, setModel] = useState(() => {
     if (typeof window === 'undefined') return '';
     return window.localStorage.getItem('midad:model') || '';
@@ -335,6 +337,22 @@ export default function Chat() {
   useEffect(() => {
     loadConversations();
   }, [loadConversations]);
+
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/models')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!alive || !data?.models) return;
+        setAvailable(data.models);
+        // A stored choice the server cannot serve is dropped, not shown as a lie.
+        setModel((current) => (current && !data.models.some((item) => item.id === current) ? '' : current));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -540,7 +558,9 @@ export default function Chat() {
           const parsed = readStream(raw, final);
           if (parsed.answer) setAwaiting(false);
           const seconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
-          const modelLabel = (MODELS.find((item) => item.id === model) || {}).label || 'النموذج الافتراضي';
+          const answeredId = parsed.model || model;
+          const modelLabel =
+            (MODELS.find((item) => item.id === answeredId) || {}).label || 'النموذج الافتراضي';
           setMessages((prev) => {
             const next = prev.slice();
             next[next.length - 1] = {
@@ -1511,7 +1531,7 @@ export default function Chat() {
                 aria-label="النموذج"
               >
                 <option value="">النموذج الافتراضي</option>
-                {MODELS.map((m) => (
+                {(available || MODELS).map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.label}
                   </option>

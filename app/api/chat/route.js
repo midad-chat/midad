@@ -359,6 +359,7 @@ export async function POST(request) {
                   progress,
                   run: (candidate) => {
                     usedModel = candidate.id;
+                    send(MODEL + candidate.id + '\n');
                     return completeChat({
                       provider: candidate.provider,
                       model: candidate.id,
@@ -643,6 +644,7 @@ export async function POST(request) {
 
           const openStream = async (candidate) => {
             usedModel = candidate.id;
+            send(MODEL + candidate.id + '\n');
             const iterator = streamChat({
               model: candidate.id,
               provider: candidate.provider,
