@@ -129,6 +129,30 @@ const TOOL_FAIL_LINE =
 // real tool_calls block. Executing it is better than printing JSON at the owner.
 function coerceToolCall(text) {
   const trimmed = String(text || '').trim();
+  // Some models ask for a tool as a plain JSON object instead of a tool call:
+  // {"tool": "browser.search", "args": {...}}. That is a request, not an answer.
+  if (trimmed.startsWith('{') && /"(tool|name)"\s*:/.test(trimmed) && /"(args|arguments|parameters)"\s*:/.test(trimmed)) {
+    const candidates = [trimmed];
+    const start = trimmed.indexOf('{');
+    const end = trimmed.lastIndexOf('}');
+    if (start >= 0 && end > start) candidates.push(trimmed.slice(start, end + 1));
+    for (const candidate of candidates) {
+      try {
+        const parsed = JSON.parse(candidate);
+        const name = parsed.tool || parsed.name;
+        const args = parsed.args || parsed.arguments || parsed.parameters || {};
+        if (typeof name === 'string') {
+          return {
+            id: 'text-' + Date.now(),
+            type: 'function',
+            function: { name, arguments: typeof args === 'string' ? args : JSON.stringify(args) },
+          };
+        }
+      } catch {
+        // not JSON yet, keep looking
+      }
+    }
+  }
   if (!trimmed.includes('"arguments"')) return null;
   const candidates = [];
   if (trimmed.startsWith('{')) candidates.push(trimmed);
