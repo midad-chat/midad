@@ -522,6 +522,12 @@ export default function Chat() {
     } catch (err) {
       if (err.name === 'AbortError') {
         setInterrupted(true);
+        // A stop before the first word should not leave an empty bubble behind.
+        setMessages((prev) => {
+          const last = prev[prev.length - 1];
+          if (last?.role === 'assistant' && !last.content) return prev.slice(0, -1);
+          return prev;
+        });
       } else {
         setError('تعذر إكمال الطلب، جرّب تاني.');
         setInput(text);
