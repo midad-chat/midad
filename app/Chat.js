@@ -102,6 +102,30 @@ function shortDate(value) {
   );
 }
 
+const MAX_FILES = 4;
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
+const FILE_OK = (file) =>
+  /^(application\/pdf|text\/|image\/)/.test(file.type || '') || /\.(pdf|txt|md|csv|json)$/i.test(file.name);
+const AR_DIGITS = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+const ar = (value) => String(value).replace(/[0-9]/g, (digit) => AR_DIGITS[Number(digit)]);
+const humanSize = (bytes) => {
+  if (bytes < 1024) return bytes + ' بايت';
+  if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + ' ك.ب';
+  return (bytes / (1024 * 1024)).toFixed(1) + ' م.ب';
+};
+const fileIcon = (type, name) => {
+  if ((type || '').startsWith('image/')) return '🖼';
+  if (/pdf/i.test(type || '') || /\.pdf$/i.test(name)) return '📄';
+  return '🗒';
+};
+const tsvToMarkdown = (text) => {
+  const rows = text.replace(/\r/g, '').trim().split('\n').filter(Boolean).map((row) => row.split('\t'));
+  if (rows.length < 2 || !rows[0] || rows[0].length < 2) return text;
+  const head = '| ' + rows[0].join(' | ') + ' |';
+  const sep = '| ' + rows[0].map(() => '---').join(' | ') + ' |';
+  return [head, sep, ...rows.slice(1).map((row) => '| ' + row.join(' | ') + ' |')].join('\n');
+};
+
 const STARTERS = [
   'لخّص لي ملفاً أرفعه لك',
   'اكتب عقد عمل عربي بسيط',
@@ -247,6 +271,15 @@ export default function Chat() {
   const [dragging, setDragging] = useState(false);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [style, setStyle] = useState('');
+  const [pending, setPending] = useState([]);
+  const [rejected, setRejected] = useState('');
+  const [lastFile, setLastFile] = useState(null);
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [quiet, setQuiet] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const xhrRef = useRef(null);
+  const recRef = useRef(null);
   const sentRef = useRef([]);
   const [busy, setBusy] = useState(false);
   const [drawer, setDrawer] = useState(false);
@@ -279,6 +312,22 @@ export default function Chat() {
   useEffect(() => {
     loadConversations();
   }, [loadConversations]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    setQuiet(window.localStorage.getItem('midad:quiet') === '1');
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem('midad:quiet', quiet ? '1' : '0');
+  }, [quiet]);
+
+  useEffect(() => {
+    if (!recording) return undefined;
+    const timer = window.setInterval(() => setRecordSeconds((value) => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [recording]);
 
   // The box is ready to type on the first load, no extra click.
   useEffect(() => {
@@ -343,6 +392,10 @@ export default function Chat() {
   async function send(event, override) {
     event?.preventDefault();
     const text = (override ?? input).trim();
+    if (uploading) {
+      setHint('استنى لحد ما الملف يخلص رفع.');
+      return;
+    }
     if (busy) {
       setHint('استنى شوية، لسه بجهّز الرد.');
       return;
@@ -362,8 +415,8 @@ export default function Chat() {
       setInput('');
       if (typeof window !== 'undefined') window.localStorage.removeItem(draftKey(activeId));
     }
+    feedback();
     const slowTimer = window.setTimeout(() => setSlow(true), 3000);
-    setMessages((prev) => [...prev, { role: 'user', content: text }, { role: 'assistant', content: '' }]);
 
     try {
       let conversationId = activeId;
@@ -374,6 +427,39 @@ export default function Chat() {
         if (!conversationId) throw new Error('تعذر إنشاء محادثة');
         setActiveId(conversationId);
       }
+
+      // Files ride with the message: they upload first, and the message only
+      // appears once the whole set has landed.
+      const sentFiles = [];
+      if (pending.length) {
+        setUploading(true);
+        for (const item of pending) {
+          setPending((prev) => prev.map((entry) => (entry.id === item.id ? { ...entry, status: 'uploading', progress: 0 } : entry)));
+          try {
+            await uploadOne(item, conversationId, (progress) => {
+              setPending((prev) => prev.map((entry) => (entry.id === item.id ? { ...entry, progress } : entry)));
+            });
+          } catch (uploadError) {
+            setUploading(false);
+            setPending((prev) => prev.map((entry) => ({ ...entry, status: 'queued', progress: 0 })));
+            setError('تعذر رفع الملف: ' + uploadError.message + '. الرسالة لم تُرسل، والملفات باقية في الصندوق.');
+            setBusy(false);
+            window.clearTimeout(slowTimer);
+            setSlow(false);
+            return;
+          }
+          sentFiles.push({ name: item.name, size: item.size, type: item.type });
+        }
+        setUploading(false);
+        setLastFile(pending[pending.length - 1].file || null);
+        setPending([]);
+      }
+
+      setMessages((prev) => [
+        ...prev,
+        { role: 'user', content: text, attachments: sentFiles },
+        { role: 'assistant', content: '' },
+      ]);
 
       const controller = new AbortController();
       abortRef.current = controller;
@@ -449,47 +535,157 @@ export default function Chat() {
   }
 
   function uploadFileFromInput(event) {
-    const file = event.target.files?.[0];
+    const files = event.target.files;
     event.target.value = '';
-    if (file) uploadFileObject(file);
+    if (files && files.length) addFiles(files);
   }
 
-  async function uploadFileObject(file) {
-    if (!file) return;
-    setUploading(true);
-    setError('');
-    const form = new FormData();
-    form.append('file', file);
-    try {
-      // The file belongs to the conversation it was uploaded into, so deleting
-      // that conversation is what removes it.
-      let conversationId = activeId;
-      if (!conversationId) {
-        const created = await fetch('/api/conversations', { method: 'POST' });
-        const payload = await created.json();
-        conversationId = payload.conversation?.id || '';
-        if (conversationId) setActiveId(conversationId);
+  function addFiles(list) {
+    const files = Array.from(list || []);
+    const next = [...pending];
+    let rejectName = '';
+    for (const file of files) {
+      if (next.length >= MAX_FILES) {
+        rejectName = file.name;
+        break;
       }
-      form.append('conversationId', conversationId || '');
-      const res = await fetch('/api/documents', { method: 'POST', body: form });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'فشل الرفع');
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          content:
-            'أضفت الملف **' + data.document.filename + '** (' + data.chunks + ' مقطع' +
-            (data.ocr ? '، قُرئ بالتعرف الضوئي' : '') +
-            (data.cached ? '، وكان مقروءاً من قبل فاستخدمت النص المحفوظ' : '') +
-            '). اسألني عنه في أي وقت.',
-        },
-      ]);
-    } catch (err) {
-      setError('تعذر رفع الملف: ' + err.message);
-    } finally {
-      setUploading(false);
+      if (!FILE_OK(file) || file.size > MAX_FILE_BYTES) {
+        rejectName = file.name;
+        continue;
+      }
+      next.push({
+        id: 'f' + Date.now() + Math.random().toString(36).slice(2, 6),
+        name: file.name,
+        size: file.size,
+        type: file.type,
+        status: 'queued',
+        progress: 0,
+        file,
+      });
     }
+    setPending(next);
+    if (rejectName) {
+      setRejected('مرفوض: ' + rejectName + ' — الحد ' + ar(MAX_FILES) + ' ملفات، وكل ملف لحد ٢٠ م.ب.');
+      window.setTimeout(() => setRejected(''), 5000);
+    }
+  }
+
+  function removePending(id) {
+    const item = pending.find((entry) => entry.id === id);
+    if (item?.status === 'uploading') {
+      try {
+        xhrRef.current?.abort();
+      } catch {
+        // nothing to abort
+      }
+    }
+    setPending((prev) => prev.filter((entry) => entry.id !== id));
+  }
+
+  function uploadOne(item, conversationId, onProgress) {
+    return new Promise((resolve, reject) => {
+      const form = new FormData();
+      form.append('file', item.file);
+      form.append('conversationId', conversationId || '');
+      const xhr = new XMLHttpRequest();
+      xhrRef.current = xhr;
+      xhr.open('POST', '/api/documents');
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100));
+      };
+      xhr.onload = () => {
+        xhrRef.current = null;
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            resolve(JSON.parse(xhr.responseText));
+          } catch {
+            resolve({});
+          }
+        } else {
+          reject(new Error('فشل الرفع'));
+        }
+      };
+      xhr.onerror = () => {
+        xhrRef.current = null;
+        reject(new Error('فشل الرفع'));
+      };
+      xhr.onabort = () => {
+        xhrRef.current = null;
+        reject(new Error('أُلغي الرفع'));
+      };
+      xhr.send(form);
+    });
+  }
+
+  function feedback() {
+    if (quiet) return;
+    try {
+      navigator.vibrate?.(12);
+    } catch {
+      // no haptics on this device
+    }
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.frequency.value = 620;
+      gain.gain.value = 0.03;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.05);
+      window.setTimeout(() => ctx.close(), 400);
+    } catch {
+      // sound is a nicety, never a blocker
+    }
+  }
+
+  function dictationSupported() {
+    return typeof window !== 'undefined' && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+  }
+
+  function startDictation() {
+    const Ctor = typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
+    if (!Ctor) return;
+    const rec = new Ctor();
+    rec.lang = 'ar-EG';
+    rec.interimResults = true;
+    rec.continuous = false;
+    recRef.current = rec;
+    setRecording(true);
+    setRecordSeconds(0);
+    rec.onresult = (event) => {
+      let text = '';
+      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+        text += event.results[index][0].transcript;
+      }
+      setInput((prev) => (prev ? prev + ' ' : '') + text.trim());
+    };
+    rec.onend = () => {
+      setRecording(false);
+      recRef.current = null;
+    };
+    rec.onerror = () => {
+      setRecording(false);
+      recRef.current = null;
+      setError('تعذر التسجيل من المتصفح. جرّب الكتابة.');
+    };
+    try {
+      rec.start();
+    } catch {
+      setRecording(false);
+    }
+  }
+
+  function stopDictation() {
+    try {
+      recRef.current?.stop();
+    } catch {
+      // already stopped
+    }
+    setRecording(false);
   }
 
   async function exportPdf(text) {
@@ -773,6 +969,15 @@ export default function Chat() {
                 {message.role === 'user' ? 'أ' : 'م'}
               </div>
               <div className="bubble">
+                {message.attachments?.length > 0 && (
+                  <div className="sent-files">
+                    {message.attachments.map((file) => (
+                      <span key={file.name} className="sent-file">
+                        {fileIcon(file.type, file.name)} {file.name}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 {message.role === 'assistant' ? (
                   <>
                     {message.progress && !message.error && !message.content && (
@@ -876,6 +1081,31 @@ export default function Chat() {
             onChange={uploadFileFromInput}
             style={{ display: 'none' }}
           />
+          {(pending.length > 0 || rejected) && (
+            <div className="attach-row">
+              {pending.map((item) => (
+                <span key={item.id} className={'attach-chip' + (item.status === 'uploading' ? ' uploading' : '')}>
+                  <span className="attach-icon" aria-hidden="true">{fileIcon(item.type, item.name)}</span>
+                  <span className="attach-name">{item.name}</span>
+                  <span className="attach-size">{humanSize(item.size)}</span>
+                  {item.status === 'uploading' && <span className="attach-progress">{ar(item.progress)}٪</span>}
+                  <button
+                    type="button"
+                    className="attach-x"
+                    onClick={() => removePending(item.id)}
+                    aria-label={'إزالة ' + item.name}
+                  >
+                    ×
+                  </button>
+                  {item.status === 'uploading' && <span className="attach-bar" style={{ width: item.progress + '%' }} />}
+                </span>
+              ))}
+              {pending.length > 0 && (
+                <span className="attach-count">{ar(pending.length)} من {ar(MAX_FILES)} ملفات</span>
+              )}
+              {rejected && <span className="attach-reject">{rejected}</span>}
+            </div>
+          )}
           <div className="composer-notes">
             {hint && <span className="note hint">{hint}</span>}
             {escArmed && <span className="note hint">اضغط Esc تاني للمسح.</span>}
@@ -906,9 +1136,21 @@ export default function Chat() {
               onKeyDown={onKeyDown}
               onInput={autoGrow}
               onPaste={(event) => {
-                const html = event.clipboardData?.getData('text/html');
-                const text = event.clipboardData?.getData('text/plain');
-                if (!html || !text) return;
+                const clipboard = event.clipboardData;
+                const imageItem = Array.from(clipboard?.items || []).find((item) => item.type.startsWith('image/'));
+                if (imageItem) {
+                  const file = imageItem.getAsFile();
+                  if (file) {
+                    event.preventDefault();
+                    addFiles([file]);
+                    return;
+                  }
+                }
+                const html = clipboard?.getData('text/html');
+                const raw = clipboard?.getData('text/plain');
+                if (!raw) return;
+                const text = raw.includes('\t') && raw.includes('\n') ? tsvToMarkdown(raw) : raw;
+                if (!html && text === raw) return;
                 event.preventDefault();
                 const el = event.currentTarget;
                 const next = (input.slice(0, el.selectionStart) + text + input.slice(el.selectionEnd)).slice(0, 4000);
@@ -923,7 +1165,13 @@ export default function Chat() {
                   <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" /></svg>
                 </button>
               ) : (
-                <button className="send round" type="submit" aria-label="إرسال">
+                <button
+                  className="send round"
+                  type="submit"
+                  disabled={uploading}
+                  aria-label={uploading ? 'استنى لحد ما الملف يخلص رفع' : 'إرسال'}
+                  title={uploading ? 'استنى لحد ما الملف يخلص رفع' : 'إرسال'}
+                >
                   <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style={{ transform: 'scaleX(-1)' }}>
                     <path d="M3.4 20.4l17.5-8.4c.8-.4.8-1.6 0-2L3.4 1.6c-.7-.3-1.4.3-1.2 1l2 6.4c.1.4.5.7.9.7l9.6.3-9.6.3c-.4 0-.8.3-.9.7l-2 6.4c-.2.7.5 1.3 1.2 1z" fill="currentColor" />
                   </svg>
@@ -944,15 +1192,77 @@ export default function Chat() {
                   ⤺
                 </button>
               )}
+              <div className="plus-wrap">
+                <button
+                  className="tool-btn"
+                  type="button"
+                  onClick={() => setPlusOpen((open) => !open)}
+                  disabled={uploading}
+                  aria-label="إرفاق"
+                  title="إرفاق ملف أو صورة"
+                >
+                  +
+                </button>
+                {plusOpen && (
+                  <div className="plus-menu" role="menu">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setPlusOpen(false);
+                        fileRef.current?.click();
+                      }}
+                    >
+                      ملف (PDF أو نص)
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={!lastFile}
+                      onClick={() => {
+                        setPlusOpen(false);
+                        if (lastFile) addFiles([lastFile]);
+                      }}
+                    >
+                      إرفاق آخر ملف
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setPlusOpen(false);
+                        setHint('الصق صورة داخل الصندوق مباشرة.');
+                      }}
+                    >
+                      صورة من الحافظة
+                    </button>
+                  </div>
+                )}
+              </div>
+              {dictationSupported() && !recording && (
+                <button className="tool-btn" type="button" onClick={startDictation} aria-label="إملاء صوتي" title="إملاء صوتي">
+                  🎙
+                </button>
+              )}
+              {recording && (
+                <span className="rec">
+                  <span className="rec-dot" aria-hidden="true" />
+                  <span className="rec-time">
+                    {Math.floor(recordSeconds / 60)}:{String(recordSeconds % 60).padStart(2, '0')}
+                  </span>
+                  <button type="button" className="rec-stop" onClick={stopDictation} aria-label="إيقاف التسجيل">
+                    إيقاف
+                  </button>
+                </span>
+              )}
               <button
-                className="tool-btn attach"
+                className="tool-btn"
                 type="button"
-                onClick={() => fileRef.current?.click()}
-                disabled={uploading}
-                aria-label="أرفق ملفاً"
-                title="أرفق ملفاً (PDF أو نص)"
+                onClick={() => setQuiet((value) => !value)}
+                aria-label={quiet ? 'تشغيل الصوت والاهتزاز' : 'إسكات الصوت والاهتزاز'}
+                title={quiet ? 'الصوت والاهتزاز مطفأان' : 'الصوت والاهتزاز شغالان'}
               >
-                {uploading ? '…' : '📎'}
+                {quiet ? '🔕' : '🔔'}
               </button>
               <select
                 className="style-pick"
