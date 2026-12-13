@@ -396,12 +396,12 @@ export default function Chat() {
   async function send(event, override) {
     event?.preventDefault();
     const text = (override ?? input).trim();
-    if (sendingRef.current) {
-      setHint('استنى شوية، لسه بجهّز الرد.');
-      return;
-    }
     if (uploading) {
       setHint('استنى لحد ما الملف يخلص رفع.');
+      return;
+    }
+    if (sendingRef.current) {
+      setHint('استنى شوية، لسه بجهّز الرد.');
       return;
     }
     if (busy) {
