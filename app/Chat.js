@@ -626,6 +626,7 @@ export default function Chat() {
             (MODELS.find((item) => item.id === answeredId) || {}).label || 'النموذج الافتراضي';
           setMessages((prev) => {
             const next = prev.slice();
+            const previous = next[next.length - 1];
             next[next.length - 1] = {
               role: 'assistant',
               content: parsed.answer,
@@ -633,6 +634,9 @@ export default function Chat() {
               error: parsed.error,
               cut: parsed.cut || undefined,
               stopped: parsed.stopped || undefined,
+              // The time the answer arrived stays on the message; rebuilding the
+              // object on every stream paint used to drop it.
+              created_at: previous?.created_at,
               meta: parsed.answer ? { model: modelLabel, seconds } : undefined,
             };
             return next;
