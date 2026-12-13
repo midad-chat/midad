@@ -829,7 +829,21 @@ export async function POST(request) {
                 run: (candidate) => openStream(candidate),
               });
               const text = await runStream(started.iterator, started.first);
-              const calls = streamTools ? started.iterator.trace?.toolCalls || [] : [];
+              let calls = streamTools ? started.iterator.trace?.toolCalls || [] : [];
+              if (streamTools && !calls.length) {
+                // The model may ask for a tool in plain text instead of a tool
+                // call; that text is a request, never the answer.
+                const asked = coerceToolCall(text);
+                if (asked) {
+                  calls = [
+                    {
+                      id: asked.id,
+                      name: asked.function.name,
+                      arguments: asked.function.arguments,
+                    },
+                  ];
+                }
+              }
               if (!calls.length) {
                 leaked = detectLeak(text);
                 break;
