@@ -46,6 +46,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // its first word. A stalled model costs this much, not twelve seconds; the
 // answer itself may then take as long as it needs.
 const FIRST_TOKEN_MS = 5000;
+// The tool-decision turn runs before the answer and is not streamed, so a slow
+// model there is pure waiting. It gets the same budget as a first word.
+const TOOL_DECISION_MS = 5000;
 
 function hasKey(provider) {
   if (provider === 'gemini' || provider === 'google') return Boolean(process.env.GEMINI_API_KEY);
@@ -77,6 +80,9 @@ async function withFallback({ choice, run, progress }) {
         lastError = error;
         const info = errorPayload(error);
         if (info.code === 'too_large' || info.code === 'auth') throw error;
+        // A tool decision that ran out of time is not worth another model's
+        // five seconds: the answer goes ahead without tools.
+        if (error.toolsSkipped) throw error;
         // A model that never started is not worth a second wait: move on.
         if (error.noRetry) break;
         if (attempt + 1 < tries) {
@@ -398,6 +404,9 @@ export async function POST(request) {
         const documentLinks = [];
         const toolChars = Math.max(1500, Math.min(6000, Math.floor(budget * 0.5) * 3));
         let splitTried = false;
+        // Set when the tool-decision turn timed out: the answer then starts on a
+        // different model instead of waiting on the same one again.
+        let slowModel = '';
 
         if (body.tools !== false) {
           try {
@@ -417,19 +426,43 @@ export async function POST(request) {
                 turn = await withFallback({
                   choice,
                   progress,
-                  run: (candidate) => {
+                  run: async (candidate) => {
                     usedModel = candidate.id;
                     send(MODEL + candidate.id + '\n');
-                    return completeChat({
-                      provider: candidate.provider,
-                      model: candidate.id,
-                      temperature: settings.temperature,
-                      messages: payload,
-                      tools: TOOL_DECLARATIONS,
-                    });
+                    const control = new AbortController();
+                    const timer = setTimeout(() => control.abort(), TOOL_DECISION_MS);
+                    try {
+                      return await completeChat({
+                        provider: candidate.provider,
+                        model: candidate.id,
+                        temperature: settings.temperature,
+                        messages: payload,
+                        tools: TOOL_DECLARATIONS,
+                        signal: control.signal,
+                      });
+                    } catch (error) {
+                      if (control.signal.aborted) {
+                        // No tool decision in time: answer without tools, and
+                        // let the answer skip the model that just stalled.
+                        slowModel = candidate.id;
+                        const skipped = new Error('tool decision timed out');
+                        skipped.toolsSkipped = true;
+                        skipped.noRetry = true;
+                        throw skipped;
+                      }
+                      throw error;
+                    } finally {
+                      clearTimeout(timer);
+                    }
                   },
                 });
               } catch (error) {
+                if (error.toolsSkipped) {
+                  progress('بكتب الرد…');
+                  turn = { content: '', toolCalls: [] };
+                  naturalEnd = false;
+                  break;
+                }
                 if (errorPayload(error).code === 'too_large' && !splitTried) {
                   splitTried = true;
                   if (await readInParts()) continue;
@@ -749,8 +782,12 @@ export async function POST(request) {
 
           let leaked = false;
           try {
+            const answerChoice =
+              slowModel && choice.id === slowModel
+                ? fallbackChoices(choice)[0] || choice
+                : choice;
             const started = await withFallback({
-              choice,
+              choice: answerChoice,
               progress,
               run: (candidate) => openStream(candidate),
             });
