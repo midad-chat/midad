@@ -276,6 +276,8 @@ export default function Chat() {
   const [lastFile, setLastFile] = useState(null);
   const [plusOpen, setPlusOpen] = useState(false);
   const [quiet, setQuiet] = useState(false);
+  const [awaiting, setAwaiting] = useState(false);
+  const [interrupted, setInterrupted] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const xhrRef = useRef(null);
@@ -416,6 +418,8 @@ export default function Chat() {
       if (typeof window !== 'undefined') window.localStorage.removeItem(draftKey(activeId));
     }
     feedback();
+    setAwaiting(true);
+    setInterrupted(false);
     const slowTimer = window.setTimeout(() => setSlow(true), 3000);
 
     try {
@@ -478,6 +482,8 @@ export default function Chat() {
       if (!res.ok) {
         const data = await res.json().catch(() => null);
         const failure = failureFrom(data);
+        setInput(text);
+        setAwaiting(false);
         setMessages((prev) => {
           const next = prev.slice();
           next[next.length - 1] = { role: 'assistant', content: '', error: failure };
@@ -492,6 +498,7 @@ export default function Chat() {
       let raw = '';
       const apply = (final) => {
         const parsed = readStream(raw, final);
+        if (parsed.answer) setAwaiting(false);
         setMessages((prev) => {
           const next = prev.slice();
           next[next.length - 1] = {
@@ -513,8 +520,11 @@ export default function Chat() {
       setFollowUps(['اختصرها في سطر واحد', 'اشرحها بمثال بسيط', 'اكتب أهم النقاط كخطوات']);
       loadConversations();
     } catch (err) {
-      if (err.name !== 'AbortError') {
+      if (err.name === 'AbortError') {
+        setInterrupted(true);
+      } else {
         setError('تعذر إكمال الطلب، جرّب تاني.');
+        setInput(text);
         setMessages((prev) => {
           const last = prev[prev.length - 1];
           if (last?.role === 'assistant' && !last.content && !last.error) return prev.slice(0, -1);
@@ -525,6 +535,7 @@ export default function Chat() {
     } finally {
       window.clearTimeout(slowTimer);
       setSlow(false);
+      setAwaiting(false);
       abortRef.current = null;
       setBusy(false);
       if (taRef.current) taRef.current.style.height = 'auto';
@@ -799,7 +810,14 @@ export default function Chat() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     window.localStorage.setItem('midad:model', model || '');
-  }, [model]);
+    window.localStorage.setItem('midad:model:' + (activeId || 'new'), model || '');
+  }, [model, activeId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const saved = window.localStorage.getItem('midad:model:' + (activeId || 'new'));
+    if (saved !== null) setModel(saved);
+  }, [activeId]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1049,6 +1067,13 @@ export default function Chat() {
       {error && <div className="err">{error}</div>}
 
       <div className="composer">
+        {interrupted && !busy && (
+          <div className="follow-ups">
+            <button type="button" className="chip" onClick={() => send(null, 'كمّل الإجابة من حيث توقفت.')}>
+              كمّل من حيث توقفت
+            </button>
+          </div>
+        )}
         {followUps.length > 0 && !busy && (
           <div className="follow-ups">
             {followUps.map((item) => (
@@ -1161,8 +1186,17 @@ export default function Chat() {
             />
             <div className="field-tools">
               {busy ? (
-                <button className="send round stop" type="button" onClick={() => abortRef.current?.abort()} aria-label="إيقاف">
-                  <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" /></svg>
+                <button
+                  className={'send round stop' + (awaiting ? ' waiting' : '')}
+                  type="button"
+                  onClick={() => abortRef.current?.abort()}
+                  aria-label={awaiting ? 'جاري الإرسال، اضغط للإيقاف' : 'إيقاف'}
+                >
+                  {awaiting ? (
+                    <span className="spinner" aria-hidden="true" />
+                  ) : (
+                    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" /></svg>
+                  )}
                 </button>
               ) : (
                 <button
