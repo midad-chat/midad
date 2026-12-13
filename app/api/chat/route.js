@@ -28,6 +28,11 @@ const HISTORY_LIMIT = 40;
 const PROGRESS = '[[P]]';
 const ERROR = '[[E]]';
 const MODEL = '[[M]]';
+// The answer was cut off by the model's own limit, not finished.
+const CUT = '[[T]]';
+// The owner stopped the answer; what arrived is kept and marked, never passed
+// off as a complete reply.
+const STOP = '[[S]]';
 
 const FALLBACK_ORDER = [
   'allam-2-7b',
@@ -236,6 +241,7 @@ export async function POST(request) {
   let answer = '';
   let usedModel = choice.id;
   let activeIterator = null;
+  let cutShort = false;
   const stream = new ReadableStream({
     async start(controller) {
       let finished = false;
@@ -589,6 +595,7 @@ export async function POST(request) {
               if (step.done) break;
               if (step.value) feed(step.value);
             }
+            if (iterator.trace?.finish === 'length') cutShort = true;
             // A reasoning tag is not an answer: keep what the model wrote after
             // it and drop everything before, including a repeated copy.
             const thinkAt = text.lastIndexOf('</think>');
@@ -709,6 +716,12 @@ export async function POST(request) {
             push('\n\n**المصادر**\n' + list);
           }
         }
+        if (cutShort) {
+          // The line the owner reads is rendered by the client from this marker;
+          // it is stored too, so a reloaded conversation still says so.
+          answer += '\n\n' + CUT;
+          send('\n' + CUT + '\n');
+        }
       } catch (error) {
         fail(error);
       } finally {
@@ -754,7 +767,7 @@ export async function POST(request) {
           .insert({
             conversation_id: conversationId,
             role: 'assistant',
-            content: partial + '\n\n[تم إيقاف الرد]',
+            content: partial + '\n\n' + STOP,
           })
           .then(() => {});
       }

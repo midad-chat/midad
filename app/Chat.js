@@ -56,9 +56,13 @@ function readStream(raw, final = false) {
   let progress = '';
   let error = null;
   let model = '';
+  let cut = false;
+  let stopped = false;
   for (const line of lines) {
     if (line.startsWith('[[P]]')) progress = line.slice(5).trim();
     else if (line.startsWith('[[M]]')) model = line.slice(5).trim();
+    else if (line === '[[T]]') cut = true;
+    else if (line === '[[S]]') stopped = true;
     // [[R]] means: throw away what arrived and take the answer that follows.
     else if (line.startsWith('[[R]]')) answer = '';
     else if (line.startsWith('[[E]]')) {
@@ -69,7 +73,24 @@ function readStream(raw, final = false) {
       }
     } else answer += line + '\n';
   }
-  return { answer: final ? answer.replace(/\n$/, '') : answer, progress, error, model };
+  return { answer: final ? answer.replace(/\n$/, '') : answer, progress, error, model, cut, stopped };
+}
+
+// Stored answers keep their markers so a reloaded conversation still knows the
+// reply was cut off or stopped. They are never shown as text.
+function splitMarkers(content) {
+  let text = String(content || '');
+  let cut = false;
+  let stopped = false;
+  if (text.includes('[[T]]')) {
+    cut = true;
+    text = text.replace(/\[\[T\]\]/g, '');
+  }
+  if (text.includes('[[S]]') || text.includes('[تم إيقاف الرد]')) {
+    stopped = true;
+    text = text.replace(/\[\[S\]\]/g, '').replace(/\[تم إيقاف الرد\]/g, '');
+  }
+  return { text: text.replace(/\s+$/, ''), cut, stopped };
 }
 
 // Both error shapes the API can send: {error:{arabic,detail}} and {error:'code'}.
@@ -256,8 +277,8 @@ function CodeBlock({ language, code }) {
 
   return (
     <div className={'codeblock' + (wrap ? ' wrap' : '')}>
-      <div className="codehead">
-        <span>{language || ''}</span>
+      <div className={'codehead' + (language ? '' : ' nolabel')}>
+        {language ? <span>{language}</span> : <span className="code-nolabel" aria-hidden="true" />}
         <span className="code-actions">
           <button type="button" onClick={() => setWrap((value) => !value)} aria-pressed={wrap}>
             {wrap ? 'بلا التفاف' : 'التفاف الأسطر'}
@@ -313,6 +334,9 @@ export default function Chat() {
   const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
   const endRef = useRef(null);
+  const listRef = useRef(null);
+  const pinnedRef = useRef(true);
+  const [away, setAway] = useState(false);
   const taRef = useRef(null);
   const abortRef = useRef(null);
   const [copiedIndex, setCopiedIndex] = useState(-1);
@@ -389,9 +413,29 @@ export default function Chat() {
     else window.localStorage.removeItem(draftKey(activeId));
   }, [input, activeId]);
 
+  // The page follows the stream only while the reader is at the bottom. Someone
+  // reading an older message is never dragged down by the next chunk, and the
+  // jump button is the only thing that moves them.
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: 'end' });
+    const box = listRef.current;
+    if (!box || !pinnedRef.current) return;
+    box.scrollTop = box.scrollHeight;
   }, [messages]);
+
+  function trackScroll(event) {
+    const box = event.currentTarget;
+    const distance = box.scrollHeight - box.scrollTop - box.clientHeight;
+    pinnedRef.current = distance < 90;
+    setAway(distance > 280);
+  }
+
+  function jumpToLatest() {
+    const box = listRef.current;
+    if (!box) return;
+    pinnedRef.current = true;
+    setAway(false);
+    box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
+  }
 
   async function openConversation(id) {
     setDrawer(false);
@@ -568,16 +612,25 @@ export default function Chat() {
               content: parsed.answer,
               progress: parsed.progress,
               error: parsed.error,
+              cut: parsed.cut || undefined,
+              stopped: parsed.stopped || undefined,
               meta: parsed.answer ? { model: modelLabel, seconds } : undefined,
             };
             return next;
           });
           return parsed;
         };
+        // Repainting on every token re-parses the whole Markdown dozens of
+        // times a second and makes the text stutter. Paint at most every 70ms;
+        // the final paint below still shows the last character.
+        let lastPaint = 0;
         while (true) {
           const { value, done } = await reader.read();
           if (done) break;
           raw += decoder.decode(value, { stream: true });
+          const now = Date.now();
+          if (now - lastPaint < 70) continue;
+          lastPaint = now;
           apply(false);
         }
         return apply(true);
@@ -1103,7 +1156,7 @@ export default function Chat() {
         </button>
       </div>
 
-      <div className="messages">
+      <div className="messages" ref={listRef} onScroll={trackScroll}>
         <div className="wrap">
           {messages.length === 0 && (
             <div className="empty">
@@ -1128,6 +1181,9 @@ export default function Chat() {
           {messages.map((message, index) => {
             const day = dayOf(message.created_at);
             const showDay = day && day !== dayOf(messages[index - 1]?.created_at);
+            const shown = splitMarkers(message.content);
+            const wasCut = message.cut || shown.cut;
+            const wasStopped = message.stopped || shown.stopped;
             return (
             <Fragment key={index}>
               {showDay && (
@@ -1139,7 +1195,14 @@ export default function Chat() {
               <div className="avatar" aria-hidden="true">
                 {message.role === 'user' ? 'أ' : 'م'}
               </div>
-              <div className="bubble">
+              <div
+                className={
+                  'bubble' +
+                  (message.role === 'assistant' && busy && index === messages.length - 1 && message.content && !message.error
+                    ? ' streaming'
+                    : '')
+                }
+              >
                 {message.meta && (
                   <div className="answer-meta">
                     {message.meta.model} · {message.meta.seconds} ث
@@ -1178,13 +1241,13 @@ export default function Chat() {
                           </details>
                         ) : null}
                       </div>
-                    ) : message.content ? (
+                    ) : shown.text ? (
                       <Markdown
                         remarkPlugins={[remarkGfm]}
                         rehypePlugins={[rehypeSanitize]}
                         components={markdownComponents}
                       >
-                        {normalizeMarkdown(message.content)}
+                        {normalizeMarkdown(shown.text)}
                       </Markdown>
                     ) : busy && index === messages.length - 1 ? (
                       <span className="dots" aria-label="جاري الكتابة">
@@ -1199,12 +1262,22 @@ export default function Chat() {
                 ) : (
                   message.content
                 )}
+                {message.role === 'assistant' && wasCut && (
+                  <div className="cutline" role="status">
+                    الرد اتقطع عند حد النموذج.
+                  </div>
+                )}
+                {message.role === 'assistant' && wasStopped && (
+                  <div className="stopline" role="status">
+                    اتوقف الرد هنا.
+                  </div>
+                )}
                 {message.role === 'assistant' && message.content && !busy && !message.error && (
                   <div className="actions">
-                    <button type="button" onClick={() => copyText(message.content)}>
+                    <button type="button" onClick={() => copyText(shown.text)}>
                       {copiedIndex === index ? '✓ تم' : 'نسخ'}
                     </button>
-                    <button type="button" onClick={() => exportPdf(message.content)}>
+                    <button type="button" onClick={() => exportPdf(shown.text)}>
                       PDF
                     </button>
                     {index === messages.length - 1 && (
@@ -1222,6 +1295,12 @@ export default function Chat() {
           <div ref={endRef} />
         </div>
       </div>
+
+      {away && messages.length > 0 && (
+        <button type="button" className="jump-down" onClick={jumpToLatest}>
+          انزل لآخر رسالة
+        </button>
+      )}
 
       {offline && (
         <div className="err" role="status">
