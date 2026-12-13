@@ -188,6 +188,10 @@ export async function POST(request) {
   const style = String(body.style || '').trim().slice(0, 40);
   const conversationId = body.conversationId;
   const regenerate = Boolean(body.regenerate);
+  // The streamed answer may itself ask for a tool. Until that path is proven on
+  // a question that needs the web, it stays behind a flag and the default keeps
+  // the single decision call.
+  const streamTools = body.streamTools === true;
 
   if (!message || !conversationId) {
     return NextResponse.json({ error: 'message and conversationId are required' }, { status: 400 });
@@ -409,7 +413,7 @@ export async function POST(request) {
         let slowModel = '';
         let toolMs = 0;
 
-        if (body.tools !== false) {
+        if (body.tools !== false && !streamTools) {
           try {
             for (let round = 0; round < 3; round += 1) {
               if (round === 2) naturalEnd = false;
@@ -788,18 +792,73 @@ export async function POST(request) {
           };
 
           let leaked = false;
+          let toolRounds = 0;
+          const answerChoice =
+            slowModel && choice.id === slowModel
+              ? fallbackChoices(choice)[0] || choice
+              : choice;
           try {
-            const answerChoice =
-              slowModel && choice.id === slowModel
-                ? fallbackChoices(choice)[0] || choice
-                : choice;
-            const started = await withFallback({
-              choice: answerChoice,
-              progress,
-              run: (candidate) => openStream(candidate),
-            });
-            const text = await runStream(started.iterator, started.first);
-            leaked = detectLeak(text);
+            while (true) {
+              const started = await withFallback({
+                choice: answerChoice,
+                progress,
+                run: (candidate) => openStream(candidate),
+              });
+              const text = await runStream(started.iterator, started.first);
+              const calls = streamTools ? started.iterator.trace?.toolCalls || [] : [];
+              if (!calls.length) {
+                leaked = detectLeak(text);
+                break;
+              }
+              // The stream asked for a tool: run it, then stream the answer
+              // again. Whatever text came before the request is not the answer.
+              payload.push({
+                role: 'assistant',
+                content: text || '',
+                tool_calls: calls.map((call, index) => ({
+                  id: call.id || 'call_' + index,
+                  type: 'function',
+                  function: { name: call.name, arguments: call.arguments || '{}' },
+                })),
+              });
+              for (const [index, call] of calls.entries()) {
+                let output = '';
+                let args = {};
+                try {
+                  args = JSON.parse(call.arguments || '{}');
+                } catch {
+                  args = {};
+                }
+                try {
+                  output = await runTool(call.name, args, ctx);
+                } catch (error) {
+                  output = 'فشلت الأداة: ' + error.message;
+                }
+                toolTrace.push({ name: call.name, args, output: String(output).slice(0, 300) });
+                const pdf = /PDF:\s*(\S+)/.exec(output);
+                const docx = /DOCX:\s*(\S+)/.exec(output);
+                if (call.name === 'create_document' && (pdf || docx)) {
+                  documentLinks.push({
+                    title: String(args.title || 'مستند'),
+                    pdf: pdf ? pdf[1] : null,
+                    docx: docx ? docx[1] : null,
+                  });
+                }
+                payload.push({
+                  role: 'tool',
+                  tool_call_id: call.id || 'call_' + index,
+                  content: String(output).slice(0, 8000),
+                });
+              }
+              toolRounds += 1;
+              if (toolRounds >= 3) {
+                leaked = detectLeak(text);
+                break;
+              }
+              send('\n[[R]]\n');
+              answer = '';
+              streamedChars = 0;
+            }
           } catch (error) {
             throw error;
           }
