@@ -170,6 +170,12 @@ function buildMarkdownComponents(openPreview) {
       return <CodeBlock language={language ? language[1] : ''} code={String(props.children ?? '')} />;
     },
     code: ({ children }) => <code className="inline-code">{isolateArabic(children)}</code>,
+    // A wide table scrolls inside the message, never the whole page.
+    table: ({ children }) => (
+      <div className="table-wrap">
+        <table>{children}</table>
+      </div>
+    ),
     // A generated PDF opens in the app first, so nothing downloads by accident.
     a: ({ href, children }) => {
       const link = String(href || '');
