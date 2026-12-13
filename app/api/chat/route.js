@@ -654,7 +654,7 @@ export async function POST(request) {
         answerBefore = answer.length;
         if (toolNote) push(toolNote);
 
-        if (answer.length === answerBefore) {
+        if (answerBefore === 0) {
           // ---- the answer itself, streamed ----
           // A model that leaks English reasoning or comments on itself has not
           // answered: the text is replaced, never shown next to a real answer.
