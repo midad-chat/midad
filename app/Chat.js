@@ -281,6 +281,7 @@ export default function Chat() {
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const xhrRef = useRef(null);
+  const sendingRef = useRef(false);
   const recRef = useRef(null);
   const sentRef = useRef([]);
   const [busy, setBusy] = useState(false);
@@ -394,6 +395,10 @@ export default function Chat() {
   async function send(event, override) {
     event?.preventDefault();
     const text = (override ?? input).trim();
+    if (sendingRef.current) {
+      setHint('استنى شوية، لسه بجهّز الرد.');
+      return;
+    }
     if (uploading) {
       setHint('استنى لحد ما الملف يخلص رفع.');
       return;
@@ -407,6 +412,7 @@ export default function Chat() {
       return;
     }
 
+    sendingRef.current = true;
     setBusy(true);
     setError('');
     setHint('');
@@ -435,6 +441,7 @@ export default function Chat() {
       }
 
       if (controller.signal.aborted) {
+        sendingRef.current = false;
         setMessages((prev) => {
           const last = prev[prev.length - 1];
           if (last?.role === 'assistant' && !last.content) return prev.slice(0, -1);
@@ -458,6 +465,7 @@ export default function Chat() {
             setUploading(false);
             setPending((prev) => prev.map((entry) => ({ ...entry, status: 'queued', progress: 0 })));
             setError('تعذر رفع الملف: ' + uploadError.message + '. الرسالة لم تُرسل، والملفات باقية في الصندوق.');
+            sendingRef.current = false;
             setBusy(false);
             window.clearTimeout(slowTimer);
             setSlow(false);
@@ -574,6 +582,7 @@ export default function Chat() {
       }
       loadConversations();
     } finally {
+      sendingRef.current = false;
       window.clearTimeout(slowTimer);
       setSlow(false);
       setAwaiting(false);
