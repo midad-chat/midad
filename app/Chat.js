@@ -122,6 +122,13 @@ function dayLabel(value) {
   return date.toLocaleDateString('ar-EG', { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
+// The time under a message: short, Arabic, and never a wall of digits.
+function shortTime(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleTimeString('ar-EG', { hour: 'numeric', minute: '2-digit' });
+}
+
 function shortDate(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
@@ -474,6 +481,17 @@ export default function Chat() {
     return 'midad:draft:' + (id || 'new');
   }
 
+  // The error card's retry asks the same question again, from the message that
+  // produced it, without the owner having to type it a second time.
+  function retryFrom(index) {
+    for (let i = index - 1; i >= 0; i -= 1) {
+      if (messages[i]?.role === 'user' && messages[i].content) {
+        send(null, messages[i].content);
+        return;
+      }
+    }
+  }
+
   async function send(event, override) {
     event?.preventDefault();
     const text = (override ?? input).trim();
@@ -561,10 +579,11 @@ export default function Chat() {
         setPending([]);
       }
 
+      const stamp = new Date().toISOString();
       setMessages((prev) => [
         ...prev,
-        { role: 'user', content: text, attachments: sentFiles },
-        { role: 'assistant', content: '' },
+        { role: 'user', content: text, attachments: sentFiles, created_at: stamp },
+        { role: 'assistant', content: '', created_at: stamp },
       ]);
 
       const runTurn = async (extra) => {
@@ -1234,6 +1253,16 @@ export default function Chat() {
                     {message.error ? (
                       <div className="failbox">
                         <p className="failhead">{message.error.arabic}</p>
+                        <div className="failactions">
+                          <button type="button" onClick={() => retryFrom(index)}>
+                            جرّب تاني
+                          </button>
+                          {message.error.detail ? (
+                            <button type="button" onClick={() => copyText(message.error.detail)}>
+                              انسخ التفاصيل
+                            </button>
+                          ) : null}
+                        </div>
                         {message.error.detail ? (
                           <details className="failmore">
                             <summary>التفاصيل</summary>
@@ -1261,6 +1290,9 @@ export default function Chat() {
                   </>
                 ) : (
                   message.content
+                )}
+                {shortTime(message.created_at) && (
+                  <span className="msgtime">{shortTime(message.created_at)}</span>
                 )}
                 {message.role === 'assistant' && wasCut && (
                   <div className="cutline" role="status">

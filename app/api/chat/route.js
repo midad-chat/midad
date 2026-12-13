@@ -42,6 +42,11 @@ const FALLBACK_ORDER = [
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// How long the primary model may stay silent before the app stops waiting for
+// its first word. A stalled model costs this much, not twelve seconds; the
+// answer itself may then take as long as it needs.
+const FIRST_TOKEN_MS = 5000;
+
 function hasKey(provider) {
   if (provider === 'gemini' || provider === 'google') return Boolean(process.env.GEMINI_API_KEY);
   if (provider === 'openrouter') return Boolean(process.env.OPENROUTER_API_KEY);
@@ -72,6 +77,8 @@ async function withFallback({ choice, run, progress }) {
         lastError = error;
         const info = errorPayload(error);
         if (info.code === 'too_large' || info.code === 'auth') throw error;
+        // A model that never started is not worth a second wait: move on.
+        if (error.noRetry) break;
         if (attempt + 1 < tries) {
           progress('النموذج مشغول شوية، بستنى لحظة وبعيد المحاولة…');
           await sleep(1400);
@@ -705,7 +712,30 @@ export async function POST(request) {
               temperature: settings.temperature,
               messages: payload,
             })[Symbol.asyncIterator]();
-            const first = await iterator.next();
+            // The first word is watched: silence past the budget aborts the
+            // request and hands over to the next model instead of waiting.
+            const first = await new Promise((resolve, reject) => {
+              const timer = setTimeout(() => {
+                try {
+                  iterator.trace?.abort?.();
+                } catch {
+                  // already gone
+                }
+                const stall = new Error('provider sent no first token');
+                stall.noRetry = true;
+                reject(stall);
+              }, FIRST_TOKEN_MS);
+              iterator.next().then(
+                (value) => {
+                  clearTimeout(timer);
+                  resolve(value);
+                },
+                (error) => {
+                  clearTimeout(timer);
+                  reject(error);
+                }
+              );
+            });
             // An empty stream is a failure, not an answer.
             if (first.done) throw new Error('empty stream');
             return { iterator, first };
