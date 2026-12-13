@@ -1142,7 +1142,7 @@ export default function Chat() {
               <div className="bubble">
                 {message.meta && (
                   <div className="answer-meta">
-                    {message.meta.model} · {ar(message.meta.seconds)} ث
+                    {message.meta.model} · {message.meta.seconds} ث
                   </div>
                 )}
                 {message.attachments?.length > 0 && (
