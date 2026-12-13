@@ -939,6 +939,34 @@ export default function Chat() {
     }
   }
 
+  async function saveDraft() {
+    const text = input.trim();
+    if (!text) return;
+    try {
+      const res = await fetch('/api/drafts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, conversationId: activeId || '' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'تعذر الحفظ');
+      setInput('');
+      if (typeof window !== 'undefined') window.localStorage.removeItem(draftKey(activeId));
+      setHint('اتحفظت في المحادثة كمسودة.');
+      window.setTimeout(() => setHint(''), 3500);
+      if (data.conversationId && data.conversationId !== activeId) {
+        setActiveId(data.conversationId);
+        await openConversation(data.conversationId);
+      } else if (activeId) {
+        await openConversation(activeId);
+      }
+      loadConversations();
+    } catch (error) {
+      setHint('تعذر الحفظ: ' + error.message);
+      window.setTimeout(() => setHint(''), 4000);
+    }
+  }
+
   async function assist(task) {
     const text = input.trim();
     if (!text || assisting) return;
@@ -1381,6 +1409,17 @@ export default function Chat() {
                       }}
                     >
                       صورة من الحافظة
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={!input.trim()}
+                      onClick={() => {
+                        setPlusOpen(false);
+                        saveDraft();
+                      }}
+                    >
+                      احفظ النص كمسودة
                     </button>
                   </div>
                 )}
