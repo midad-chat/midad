@@ -407,6 +407,7 @@ export async function POST(request) {
         // Set when the tool-decision turn timed out: the answer then starts on a
         // different model instead of waiting on the same one again.
         let slowModel = '';
+        let toolMs = 0;
 
         if (body.tools !== false) {
           try {
@@ -422,6 +423,7 @@ export async function POST(request) {
                 }
               }
               let turn;
+              const toolStarted = Date.now();
               try {
                 turn = await withFallback({
                   choice,
@@ -469,6 +471,11 @@ export async function POST(request) {
                 }
                 throw error;
               }
+              // A tool decision that took seconds means the model is slow right
+              // now: the answer starts on another one instead of paying for the
+              // same wait twice.
+              toolMs = Date.now() - toolStarted;
+              if (toolMs > 3000) slowModel = choice.id;
               if (!turn.toolCalls.length) {
                 const coerced = coerceToolCall(turn.content);
                 if (coerced) turn = { content: '', toolCalls: [coerced] };
@@ -851,7 +858,7 @@ export async function POST(request) {
         } catch {
           // already closed
         }
-        log({ status: 'completed', chars: answer.length, model: usedModel });
+        log({ status: 'completed', chars: answer.length, model: usedModel, tool_ms: toolMs });
         if (settings.history_enabled && answer.trim()) {
           try {
             await savedTurn;
