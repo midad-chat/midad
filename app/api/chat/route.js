@@ -715,7 +715,9 @@ export async function POST(request) {
             // The first word is watched: silence past the budget aborts the
             // request and hands over to the next model instead of waiting.
             const first = await new Promise((resolve, reject) => {
-              const timer = setTimeout(() => {
+              let stalled = false;
+              const stop = () => {
+                stalled = true;
                 try {
                   iterator.trace?.abort?.();
                 } catch {
@@ -724,7 +726,8 @@ export async function POST(request) {
                 const stall = new Error('provider sent no first token');
                 stall.noRetry = true;
                 reject(stall);
-              }, FIRST_TOKEN_MS);
+              };
+              const timer = setTimeout(stop, FIRST_TOKEN_MS);
               iterator.next().then(
                 (value) => {
                   clearTimeout(timer);
@@ -732,6 +735,9 @@ export async function POST(request) {
                 },
                 (error) => {
                   clearTimeout(timer);
+                  // The abort we asked for surfaces as its own error; it still
+                  // means the model stayed silent, so it must not be retried.
+                  if (stalled) return;
                   reject(error);
                 }
               );
