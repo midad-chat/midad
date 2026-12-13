@@ -446,6 +446,7 @@ export default function Chat() {
     feedback();
     setAwaiting(true);
     setInterrupted(false);
+    const startedAt = Date.now();
     const slowTimer = window.setTimeout(() => setSlow(true), 3000);
 
     try {
@@ -538,6 +539,8 @@ export default function Chat() {
         const apply = (final) => {
           const parsed = readStream(raw, final);
           if (parsed.answer) setAwaiting(false);
+          const seconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+          const modelLabel = (MODELS.find((item) => item.id === model) || {}).label || 'النموذج الافتراضي';
           setMessages((prev) => {
             const next = prev.slice();
             next[next.length - 1] = {
@@ -545,6 +548,7 @@ export default function Chat() {
               content: parsed.answer,
               progress: parsed.progress,
               error: parsed.error,
+              meta: parsed.answer ? { model: modelLabel, seconds } : undefined,
             };
             return next;
           });
@@ -1116,6 +1120,11 @@ export default function Chat() {
                 {message.role === 'user' ? 'أ' : 'م'}
               </div>
               <div className="bubble">
+                {message.meta && (
+                  <div className="answer-meta">
+                    {message.meta.model} · {ar(message.meta.seconds)} ث
+                  </div>
+                )}
                 {message.attachments?.length > 0 && (
                   <div className="sent-files">
                     {message.attachments.map((file) => (
