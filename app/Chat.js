@@ -423,6 +423,8 @@ export default function Chat() {
     const slowTimer = window.setTimeout(() => setSlow(true), 3000);
 
     try {
+      const controller = new AbortController();
+      abortRef.current = controller;
       let conversationId = activeId;
       if (!conversationId) {
         const res = await fetch('/api/conversations', { method: 'POST' });
@@ -430,6 +432,15 @@ export default function Chat() {
         conversationId = data.conversation?.id;
         if (!conversationId) throw new Error('تعذر إنشاء محادثة');
         setActiveId(conversationId);
+      }
+
+      if (controller.signal.aborted) {
+        setMessages((prev) => {
+          const last = prev[prev.length - 1];
+          if (last?.role === 'assistant' && !last.content) return prev.slice(0, -1);
+          return prev;
+        });
+        return;
       }
 
       // Files ride with the message: they upload first, and the message only
@@ -465,58 +476,82 @@ export default function Chat() {
         { role: 'assistant', content: '' },
       ]);
 
-      const controller = new AbortController();
-      abortRef.current = controller;
-      const res = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          conversationId,
-          message: text,
-          model: model || undefined,
-          style: override ? undefined : style || undefined,
-        }),
-        signal: controller.signal,
-      });
+      const runTurn = async (extra) => {
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            conversationId,
+            message: text,
+            model: model || undefined,
+            style: override ? undefined : style || undefined,
+            ...extra,
+          }),
+          signal: controller.signal,
+        });
 
-      if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        const failure = failureFrom(data);
-        setInput(text);
-        setAwaiting(false);
+        if (!res.ok) {
+          const data = await res.json().catch(() => null);
+          const failure = failureFrom(data);
+          setInput(text);
+          setAwaiting(false);
+          setMessages((prev) => {
+            const next = prev.slice();
+            next[next.length - 1] = { role: 'assistant', content: '', error: failure };
+            return next;
+          });
+          loadConversations();
+          return null;
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let raw = '';
+        const apply = (final) => {
+          const parsed = readStream(raw, final);
+          if (parsed.answer) setAwaiting(false);
+          setMessages((prev) => {
+            const next = prev.slice();
+            next[next.length - 1] = {
+              role: 'assistant',
+              content: parsed.answer,
+              progress: parsed.progress,
+              error: parsed.error,
+            };
+            return next;
+          });
+          return parsed;
+        };
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          raw += decoder.decode(value, { stream: true });
+          apply(false);
+        }
+        return apply(true);
+      };
+
+      let parsed = await runTurn({});
+      if (parsed && !parsed.answer && !parsed.error && !controller.signal.aborted) {
+        // An empty body is never shown to the owner: one silent retry first.
         setMessages((prev) => {
           const next = prev.slice();
-          next[next.length - 1] = { role: 'assistant', content: '', error: failure };
+          next[next.length - 1] = { role: 'assistant', content: '', progress: 'بجرّب تاني…' };
           return next;
         });
-        loadConversations();
-        return;
+        parsed = await runTurn({ regenerate: true });
       }
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let raw = '';
-      const apply = (final) => {
-        const parsed = readStream(raw, final);
-        if (parsed.answer) setAwaiting(false);
+      if (parsed && !parsed.answer && !parsed.error && !controller.signal.aborted) {
         setMessages((prev) => {
           const next = prev.slice();
           next[next.length - 1] = {
             role: 'assistant',
-            content: parsed.answer,
-            progress: parsed.progress,
-            error: parsed.error,
+            content: '',
+            error: { arabic: 'ما وصلتش إجابة من النموذج. جرّب تاني.', detail: '' },
           };
           return next;
         });
-      };
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        raw += decoder.decode(value, { stream: true });
-        apply(false);
       }
-      apply(true);
       setFollowUps(['اختصرها في سطر واحد', 'اشرحها بمثال بسيط', 'اكتب أهم النقاط كخطوات']);
       loadConversations();
     } catch (err) {
@@ -687,7 +722,8 @@ export default function Chat() {
     rec.onerror = () => {
       setRecording(false);
       recRef.current = null;
-      setError('تعذر التسجيل من المتصفح. جرّب الكتابة.');
+      setHint('تعذر التسجيل من المتصفح. اكتب بدلها.');
+      window.setTimeout(() => setHint(''), 4000);
     };
     try {
       rec.start();
@@ -1004,6 +1040,12 @@ export default function Chat() {
                 )}
                 {message.role === 'assistant' ? (
                   <>
+                    {!message.progress && !message.error && !message.content && (
+                      <div className="progress">
+                        <span className="pulse" aria-hidden="true" />
+                        بجهّز الرد…
+                      </div>
+                    )}
                     {message.progress && !message.error && !message.content && (
                       <div className="progress">
                         <span className="pulse" aria-hidden="true" />
