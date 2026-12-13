@@ -272,9 +272,18 @@ export async function POST(request) {
         const base =
           composeSystem(settings) +
           (style ? '\n\nأسلوب الرد المطلوب في هذه الرسالة: ' + style + '. التزم به دون أن تذكره.' : '');
-        const historyRoom = Math.max(400, budget - estimateTokens(base) - estimateTokens(message) - 700);
-        let keptHistory = fitHistory(history, historyRoom);
         let contextText = buildContext(chunks);
+        // A long document must never crowd out the question: keep the context
+        // inside a fixed share of the window, newest chunks first.
+        const contextRoom = Math.max(600, Math.floor(budget * 0.45));
+        if (contextText && estimateTokens(contextText) > contextRoom) {
+          contextText = contextText.slice(0, contextRoom * 3) + '\n… (باقي الملف مقصوص)';
+        }
+        const historyRoom = Math.max(
+          400,
+          budget - estimateTokens(base) - estimateTokens(message) - estimateTokens(contextText) - 700
+        );
+        let keptHistory = fitHistory(history, historyRoom);
 
         const buildPayload = () => [
           { role: 'system', content: base + (contextText ? '\n\n' + contextText : '') },
