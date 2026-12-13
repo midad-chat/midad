@@ -537,11 +537,10 @@ export async function POST(request) {
               }
               if (!turn.toolCalls.length) {
                 naturalEnd = true;
-                if (round === 0 && turn.content) {
-                  // No tool needed: answer straight away, no second round trip.
-                  push(turn.content);
-                  break;
-                }
+                // The final turn is the answer, whether it came before a tool or
+                // after one. Dropping the after-a-tool answer left the reader
+                // with a search note and nothing else.
+                if (turn.content) push(turn.content);
                 break;
               }
               payload.push({
@@ -650,10 +649,12 @@ export async function POST(request) {
           )
           .join('\n');
         const toolNote = toolNoteFor(toolTrace, lastFailed) + (linkLines ? linkLines + '\n\n' : '');
+        // The note is a status line, not an answer: measuring the answer before
+        // the note is what decides whether an answer still has to be written.
+        answerBefore = answer.length;
         if (toolNote) push(toolNote);
 
-        answerBefore = answer.length;
-        if (!answer) {
+        if (answer.length === answerBefore) {
           // ---- the answer itself, streamed ----
           // A model that leaks English reasoning or comments on itself has not
           // answered: the text is replaced, never shown next to a real answer.
