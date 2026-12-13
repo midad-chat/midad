@@ -9,14 +9,26 @@ import { MODELS } from '@/lib/models';
 // Some models send a whole answer with literal \n sequences instead of real
 // newlines. Turn those back into real ones before rendering, otherwise the
 // Markdown arrives as one long line and no table or code block can form.
+const AR_MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+
+// 2025-03-09 reads badly inside Arabic: show it as 9 مارس 2025.
+function humanizeDates(text) {
+  return text.replace(/\b(19|20)(\d{2})-(\d{2})-(\d{2})\b/g, (whole, century, year, month, day) => {
+    const monthIndex = Number(month) - 1;
+    if (monthIndex < 0 || monthIndex > 11) return whole;
+    const dayNumber = Number(day);
+    if (!dayNumber || dayNumber > 31) return whole;
+    return dayNumber + ' ' + AR_MONTHS[monthIndex] + ' ' + century + year;
+  });
+}
+
 function normalizeMarkdown(text) {
   if (!text) return '';
   const literal = (text.match(/\\n/g) || []).length;
   const real = (text.match(/\n/g) || []).length;
-  if (literal > 0 && literal > real) {
-    return text.replace(/\\n/g, '\n').replace(/\\t/g, '\t');
-  }
-  return text;
+  const fixed =
+    literal > 0 && literal > real ? text.replace(/\\n/g, '\n').replace(/\\t/g, '\t') : text;
+  return humanizeDates(fixed);
 }
 
 function arabicError(detail, fallback) {

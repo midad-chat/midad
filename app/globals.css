@@ -152,7 +152,17 @@ a { color: var(--accent); }
 .msg.assistant .avatar { background: var(--accent); border-color: var(--accent); color: #fff; }
 
 .msg .bubble { min-width: 0; }
-.msg.user .bubble { font-weight: 600; font-size: 15.5px; }
+.msg.user { flex-direction: row-reverse; }
+.msg.user .bubble {
+  font-weight: 600;
+  font-size: 15.5px;
+  background: #eef2ec;
+  border: 1px solid #dde5dc;
+  border-radius: 14px;
+  padding: 8px 12px;
+  max-width: 88%;
+}
+.msg.assistant .bubble { padding: 2px 0; }
 .msg.assistant .bubble { font-size: 15px; }
 .msg.assistant .bubble > p:first-child { font-weight: 700; font-size: 16px; margin-bottom: 6px; }
 
