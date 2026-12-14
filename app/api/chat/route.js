@@ -677,8 +677,8 @@ export async function POST(request) {
               doc.title +
               '**: ' +
               [
-                doc.pdf ? '[تحميل PDF](' + doc.pdf + ')' : null,
-                doc.docx ? '[تحميل DOCX](' + doc.docx + ')' : null,
+                doc.pdf ? '[📄 ' + doc.title + '.pdf](' + doc.pdf + ')' : null,
+                doc.docx ? '[📄 ' + doc.title + '.docx](' + doc.docx + ')' : null,
               ]
                 .filter(Boolean)
                 .join(' · ')

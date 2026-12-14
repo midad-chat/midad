@@ -224,7 +224,7 @@ function buildMarkdownComponents(openPreview) {
         return (
           <a
             href={link}
-            className="doclink"
+            className="docbtn"
             onClick={(event) => {
               event.preventDefault();
               // The document's own HTML sits beside the PDF, so the preview
@@ -336,6 +336,10 @@ export default function Chat() {
   const [busy, setBusy] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [preview, setPreview] = useState(null);
+  // name -> {path,type,size} for the files uploaded inside this conversation,
+  // so an old message's chip can still open its file.
+  const [chatFiles, setChatFiles] = useState({});
+  const [openFiles, setOpenFiles] = useState({});
   const [editText, setEditText] = useState('');
   const markdownComponents = useMemo(() => buildMarkdownComponents(setPreview), []);
   const [error, setError] = useState('');
@@ -453,6 +457,17 @@ export default function Chat() {
     const data = await res.json();
     setActiveId(id);
     setMessages(data.messages || []);
+    setChatFiles({});
+    setOpenFiles({});
+    fetch('/api/conversations/' + id + '/files')
+      .then((answer) => (answer.ok ? answer.json() : null))
+      .then((payload) => {
+        if (!payload?.files) return;
+        const map = {};
+        for (const file of payload.files) map[file.name] = file;
+        setChatFiles(map);
+      })
+      .catch(() => {});
   }
 
   function newChat() {
@@ -1233,11 +1248,55 @@ export default function Chat() {
                 )}
                 {message.attachments?.length > 0 && (
                   <div className="sent-files">
-                    {message.attachments.map((file) => (
-                      <span key={file.name} className="sent-file">
-                        {fileIcon(file.type, file.name)} {file.name}
-                      </span>
-                    ))}
+                    {(openFiles[index] ? message.attachments : message.attachments.slice(0, 3)).map((file) => {
+                      const stored = chatFiles[file.name];
+                      const url = stored
+                        ? '/api/files/' + stored.path + '?name=' + encodeURIComponent(file.name)
+                        : '';
+                      const isImage = (file.type || stored?.type || '').startsWith('image/');
+                      if (url && isImage) {
+                        return (
+                          <button
+                            key={file.name}
+                            type="button"
+                            className="sent-thumb"
+                            onClick={() => setPreview({ kind: 'image', url, title: file.name })}
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={url} alt={file.name} />
+                          </button>
+                        );
+                      }
+                      if (url) {
+                        return (
+                          <a
+                            key={file.name}
+                            className="sent-file link"
+                            href={url}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {fileIcon(file.type, file.name)} {file.name}
+                          </a>
+                        );
+                      }
+                      return (
+                        <span key={file.name} className="sent-file">
+                          {fileIcon(file.type, file.name)} {file.name}
+                        </span>
+                      );
+                    })}
+                    {message.attachments.length > 3 && (
+                      <button
+                        type="button"
+                        className="sent-more"
+                        onClick={() => setOpenFiles((prev) => ({ ...prev, [index]: !prev[index] }))}
+                      >
+                        {openFiles[index]
+                          ? 'أقل'
+                          : '+' + ar(message.attachments.length - 3) + ' ملفات'}
+                      </button>
+                    )}
                   </div>
                 )}
                 {message.role === 'assistant' ? (
@@ -1695,7 +1754,12 @@ export default function Chat() {
               </button>
             </form>
             <div className="preview-body">
-              <iframe src={preview.url} title={preview.title} />
+              {preview.kind === 'image' ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img className="preview-image" src={preview.url} alt={preview.title} />
+              ) : (
+                <iframe src={preview.url} title={preview.title} />
+              )}
             </div>
           </div>
         </div>
