@@ -133,6 +133,20 @@ const TOOL_FAIL_LINE =
 
 // Some fallback models answer with the tool call as plain text instead of a
 // real tool_calls block. Executing it is better than printing JSON at the owner.
+// A model that answers with a JSON object instead of a sentence has not
+// answered: it tried to call a tool and the call did not parse. Raw JSON must
+// never reach the chat, whatever keys it happens to use.
+function looksLikeJsonObject(text) {
+  const trimmed = String(text || '').trim();
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return false;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return Boolean(parsed) && typeof parsed === 'object' && Object.keys(parsed).length <= 8;
+  } catch {
+    return false;
+  }
+}
+
 function coerceToolCall(text) {
   const trimmed = String(text || '').trim();
   // Some models ask for a tool as a plain JSON object instead of a tool call:
@@ -554,7 +568,11 @@ export async function POST(request) {
                 // The final turn is the answer, whether it came before a tool or
                 // after one. Dropping the after-a-tool answer left the reader
                 // with a search note and nothing else.
-                if (turn.content) push(turn.content);
+                if (looksLikeJsonObject(turn.content)) {
+                  push(TOOL_FAIL_LINE);
+                } else if (turn.content) {
+                  push(turn.content);
+                }
                 break;
               }
               payload.push({
