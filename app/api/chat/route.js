@@ -365,6 +365,9 @@ export async function POST(request) {
       progress('بجهّز الرد…');
 
       let settings;
+      // A plain flag for the write-back: the finally block must never throw
+      // because the preparation object is missing.
+      let keepHistory = true;
       let choice;
       let history;
       let savedTurn;
@@ -372,6 +375,7 @@ export async function POST(request) {
       try {
         const ready = await prep;
         settings = ready.settings;
+        keepHistory = Boolean(ready.settings.history_enabled);
         choice = ready.choice;
         history = ready.history;
         savedTurn = ready.savedTurn;
@@ -1031,7 +1035,7 @@ export async function POST(request) {
           // already closed
         }
         log({ status: 'completed', chars: answer.length, model: usedModel, tool_ms: toolMs });
-        if (settings.history_enabled && answer.trim()) {
+        if (keepHistory && answer.trim()) {
           try {
             await savedTurn;
             await supabase.from('messages').insert({
@@ -1061,7 +1065,7 @@ export async function POST(request) {
       }
       const partial = answer;
       answer = '';
-      if (settings.history_enabled && partial.trim()) {
+      if (partial.trim()) {
         supabase
           .from('messages')
           .insert({
