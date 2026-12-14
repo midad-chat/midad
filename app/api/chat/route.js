@@ -87,11 +87,13 @@ async function withFallback({ choice, run, progress }) {
         if (error.noRetry) break;
         // Only a rate limit is worth waiting out; anything else is a slow way
         // to lose the same seconds twice.
-        const worthRetry = /429|rate/i.test(String(info.detail || info.code || ''));
+        const worthRetry = /429|rate|too large|tokens/i.test(String(info.detail || info.code || ''));
         if (!worthRetry) break;
         if (attempt + 1 < tries) {
           progress('النموذج مشغول شوية، بستنى لحظة وبعيد المحاولة…');
-          await sleep(1400);
+          // The free window is per minute: waiting is the only thing that
+          // helps, and switching models just spends more of the same budget.
+          await sleep(3200);
           continue;
         }
         if (index + 1 < candidates.length) {
