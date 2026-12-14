@@ -1029,12 +1029,9 @@ export async function POST(request) {
         fail(error);
       } finally {
         finished = true;
-        try {
-          controller.close();
-        } catch {
-          // already closed
-        }
-        log({ status: 'completed', chars: answer.length, model: usedModel, tool_ms: toolMs });
+        // The write-back happens BEFORE the response closes: once the stream is
+        // closed the platform may end the function, and an awaited write after
+        // that point never lands.
         if (keepHistory && answer.trim()) {
           try {
             await savedTurn;
@@ -1067,6 +1064,12 @@ export async function POST(request) {
             // the answer already reached the browser; a failed write is not fatal
           }
         }
+        try {
+          controller.close();
+        } catch {
+          // already closed
+        }
+        log({ status: 'completed', chars: answer.length, model: usedModel, tool_ms: toolMs });
       }
     },
     cancel() {
