@@ -471,7 +471,15 @@ export async function POST(request) {
                         model: candidate.id,
                         temperature: settings.temperature,
                         messages: payload,
-                        tools: TOOL_DECLARATIONS,
+                        // One search is enough: the second turn may still make a
+                        // document, but it cannot go looking again and spend
+                        // another five seconds.
+                        tools:
+                          round === 0
+                            ? TOOL_DECLARATIONS
+                            : TOOL_DECLARATIONS.filter(
+                                (tool) => !/web_search|web_fetch/.test(tool.function?.name || '')
+                              ),
                         signal: control.signal,
                       });
                     } catch (error) {
