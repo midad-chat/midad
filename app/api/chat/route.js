@@ -480,7 +480,7 @@ export async function POST(request) {
                           round === 0
                             ? TOOL_DECLARATIONS
                             : TOOL_DECLARATIONS.filter(
-                                (tool) => !/web_search|web_fetch/.test(tool.function?.name || '')
+                                (tool) => !/web_search|web_fetch/.test(tool.name || tool.function?.name || '')
                               ),
                         signal: control.signal,
                       });
