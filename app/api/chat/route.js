@@ -85,6 +85,10 @@ async function withFallback({ choice, run, progress }) {
         if (error.toolsSkipped) throw error;
         // A model that never started is not worth a second wait: move on.
         if (error.noRetry) break;
+        // Only a rate limit is worth waiting out; anything else is a slow way
+        // to lose the same seconds twice.
+        const worthRetry = /429|rate/i.test(String(info.detail || info.code || ''));
+        if (!worthRetry) break;
         if (attempt + 1 < tries) {
           progress('النموذج مشغول شوية، بستنى لحظة وبعيد المحاولة…');
           await sleep(1400);
@@ -439,7 +443,7 @@ export async function POST(request) {
 
         if (body.tools !== false && !streamTools) {
           try {
-            for (let round = 0; round < 3; round += 1) {
+            for (let round = 0; round < 2; round += 1) {
               if (round === 2) naturalEnd = false;
               if (estimateMessages(payload) > budget) {
                 if (!splitTried) {
@@ -595,6 +599,16 @@ export async function POST(request) {
                   role: 'tool',
                   tool_call_id: call.id,
                   content: String(output).slice(0, toolChars),
+                });
+              }
+              if (!emptyResult && round === 0 && toolTrace.length) {
+                // The search found something: answer from it now instead of
+                // searching again and paying for a third model call.
+                payload.push({
+                  role: 'system',
+                  content:
+                    'عندك نتائج كافية في الأعلى. أجب الآن من هذه النتائج مباشرة واذكر المصدر، ' +
+                    'ولا تطلب بحثاً آخر إلا إذا كانت النتائج لا تتعلق بالسؤال إطلاقاً.',
                 });
               }
               if (repeated || emptyResult) {
