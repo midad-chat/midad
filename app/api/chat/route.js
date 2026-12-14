@@ -1038,11 +1038,25 @@ export async function POST(request) {
         if (keepHistory && answer.trim()) {
           try {
             await savedTurn;
-            await supabase.from('messages').insert({
+            // Postgres refuses NUL bytes and lone surrogates, and a model can
+            // emit either. A refused write used to lose the whole answer
+            // silently, so the text is cleaned first and retried once.
+            const stored = String(answer)
+              .replace(/\u0000/g, '')
+              .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/g, '')
+              .replace(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
+            const write = await supabase.from('messages').insert({
               conversation_id: conversationId,
               role: 'assistant',
-              content: answer,
+              content: stored,
             });
+            if (write?.error) {
+              await supabase.from('messages').insert({
+                conversation_id: conversationId,
+                role: 'assistant',
+                content: stored.replace(/[\u0001-\u0008\u000B\u000C\u000E-\u001F]/g, ''),
+              });
+            }
             const title = message.length > 60 ? message.slice(0, 60) + '…' : message;
             await supabase
               .from('conversations')
