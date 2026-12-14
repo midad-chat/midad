@@ -136,6 +136,16 @@ const TOOL_FAIL_LINE =
 // A model that answers with a JSON object instead of a sentence has not
 // answered: it tried to call a tool and the call did not parse. Raw JSON must
 // never reach the chat, whatever keys it happens to use.
+// A bare /api/files/... path in the answer is noise: the app already renders
+// the document as a button, and the raw path reads like a broken link.
+function stripRawPaths(text) {
+  return String(text || '')
+    .split('\n')
+    .filter((line) => !(/\/api\/files\//.test(line) && !/\]\(/.test(line)))
+    .join('\n')
+    .trim();
+}
+
 function looksLikeJsonObject(text) {
   const trimmed = String(text || '').trim();
   if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return false;
@@ -571,7 +581,7 @@ export async function POST(request) {
                 if (looksLikeJsonObject(turn.content)) {
                   push(TOOL_FAIL_LINE);
                 } else if (turn.content) {
-                  push(turn.content);
+                  push(stripRawPaths(turn.content));
                 }
                 break;
               }
