@@ -4,7 +4,7 @@ import { hasSession } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { composeSystem, getSettings } from '@/lib/settings';
 import { completeChat, streamChat } from '@/lib/providers';
-import { TOOL_DECLARATIONS, runTool } from '@/lib/tools';
+import { asksForFreshSearch, TOOL_DECLARATIONS, runTool } from '@/lib/tools';
 import { clientKey, rateLimit } from '@/lib/ratelimit';
 import { MODELS, resolveModel } from '@/lib/models';
 import { buildContext, recentChunks, searchChunks } from '@/lib/retrieval';
@@ -459,7 +459,8 @@ export async function POST(request) {
         const seen = new Map();
         let lastFailed = null;
         const failedFetches = [];
-        const ctx = { sources: [] };
+        const freshSearch = asksForFreshSearch(message);
+        const ctx = { sources: [], freshSearch };
         let naturalEnd = false;
         let streamedChars = 0;
         let answerBefore = 0;
@@ -596,6 +597,8 @@ export async function POST(request) {
               });
               let repeated = false;
               let emptyResult = false;
+              let freshSearchFailed = false;
+              let webResultsReturned = false;
               for (const call of turn.toolCalls) {
                 const args = JSON.parse(call.function.arguments || '{}');
                 const key = call.function.name + ':' + JSON.stringify(args);
@@ -625,16 +628,20 @@ export async function POST(request) {
                       });
                     }
                   }
+                  const isWebTool = ['web_search', 'web_fetch'].includes(call.function.name);
                   if (
                     output.startsWith('لم أستطع قراءة نص مفهوم') ||
                     output.startsWith('لم أجد نتائج') ||
                     output.startsWith('فشلت الأداة')
                   ) {
+                    if (isWebTool && freshSearch) freshSearchFailed = true;
                     emptyResult = true;
                     lastFailed = toolTrace[toolTrace.length - 1];
                     if (output.startsWith('لم أستطع قراءة نص مفهوم')) {
                       failedFetches.push(String(args.url || ''));
                     }
+                  } else if (isWebTool) {
+                    webResultsReturned = true;
                   }
                 }
                 payload.push({
@@ -643,14 +650,19 @@ export async function POST(request) {
                   content: String(output).slice(0, toolChars),
                 });
               }
-              if (!emptyResult && round === 0 && toolTrace.length) {
-                // The search found something: answer from it now instead of
-                // searching again and paying for a third model call.
+              if (freshSearchFailed && !webResultsReturned) {
+                // No result can verify a fresh value. Retrying the model cannot
+                // turn its memory into a current source.
+                push('مش قادر أتحقق من المعلومة دي دلوقتي. البحث ما رجّعش مصدر ينفع أعتمد عليه.');
+                naturalEnd = true;
+                break;
+              }
+              if (!emptyResult && round === 0 && webResultsReturned) {
                 payload.push({
                   role: 'system',
                   content:
-                    'عندك نتائج كافية في الأعلى. أجب الآن من هذه النتائج مباشرة واذكر المصدر، ' +
-                    'ولا تطلب بحثاً آخر إلا إذا كانت النتائج لا تتعلق بالسؤال إطلاقاً.',
+                    'استخدم نتائج البحث فقط لو كانت تدعم الإجابة وتطابق تاريخ السؤال. اذكر الرابط الذي يدعمها. ' +
+                    'لو النتائج غير كافية، قل إنك لم تستطع التحقق. لا تخمّن قيمة حديثة ولا تنسبها لمصدر بلا دليل.',
                 });
               }
               if (repeated || emptyResult) {
